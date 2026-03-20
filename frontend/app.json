@@ -12,7 +12,8 @@
       "supportsTablet": true,
       "infoPlist": {
         "NSCameraUsageDescription": "Для съёмки фото товаров",
-        "NSPhotoLibraryUsageDescription": "Для загрузки фото товаров"
+        "NSPhotoLibraryUsageDescription": "Для загрузки фото товаров",
+        "NSLocationWhenInUseUsageDescription": "Для поиска магазинов рядом"
       }
     },
     "android": {
@@ -24,7 +25,9 @@
       "permissions": [
         "CAMERA",
         "READ_EXTERNAL_STORAGE",
-        "WRITE_EXTERNAL_STORAGE"
+        "WRITE_EXTERNAL_STORAGE",
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION"
       ]
     },
     "web": {
@@ -39,6 +42,12 @@
         {
           "photosPermission": "Для загрузки фото товаров",
           "cameraPermission": "Для съёмки фото товаров"
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationAlwaysAndWhenInUsePermission": "Для поиска магазинов рядом"
         }
       ],
       [

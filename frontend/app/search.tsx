@@ -7,10 +7,12 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Modal,
+  ScrollView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import * as Location from 'expo-location';
 import { SearchBar } from '../src/components/SearchBar';
 import { ProductCard } from '../src/components/ProductCard';
 import { productsAPI, categoriesAPI } from '../src/utils/api';
@@ -27,19 +29,50 @@ export default function SearchScreen() {
   const [loading, setLoading] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(null);
   
   // Filters
   const [sortBy, setSortBy] = useState('price');
+  const [radius, setRadius] = useState<string | null>(null);
+  const [hasDelivery, setHasDelivery] = useState(false);
+  const [isOpenNow, setIsOpenNow] = useState(false);
+  const [acceptsCard, setAcceptsCard] = useState(false);
+  const [acceptsCash, setAcceptsCash] = useState(false);
   const [minPrice, setMinPrice] = useState<number | undefined>();
   const [maxPrice, setMaxPrice] = useState<number | undefined>();
-  const [hasDelivery, setHasDelivery] = useState<boolean | undefined>();
+  
+  // Active filters count
+  const activeFiltersCount = [
+    radius,
+    hasDelivery,
+    isOpenNow,
+    acceptsCard,
+    acceptsCash,
+    categoryId,
+  ].filter(Boolean).length;
 
   useEffect(() => {
     loadCategories();
+    requestLocationPermission();
     if (params.q || params.category_id) {
       handleSearch(params.q || '', params.category_id);
     }
   }, []);
+
+  const requestLocationPermission = async () => {
+    try {
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status === 'granted') {
+        const location = await Location.getCurrentPositionAsync({});
+        setUserLocation({
+          lat: location.coords.latitude,
+          lng: location.coords.longitude,
+        });
+      }
+    } catch (error) {
+      console.log('Location permission denied or error:', error);
+    }
+  };
 
   const loadCategories = async () => {
     try {
@@ -55,21 +88,33 @@ export default function SearchScreen() {
     
     setLoading(true);
     try {
-      const response = await productsAPI.search({
+      const searchParams: any = {
         q: searchQuery || categoryName || 'товар',
         category_id: catId || categoryId || undefined,
         min_price: minPrice,
         max_price: maxPrice,
-        has_delivery: hasDelivery,
+        has_delivery: hasDelivery || undefined,
+        is_open_now: isOpenNow || undefined,
+        accepts_card: acceptsCard || undefined,
+        accepts_cash: acceptsCash || undefined,
+        radius: radius || undefined,
         sort_by: sortBy,
-      });
+      };
+      
+      // Add user location if available and radius is set
+      if (userLocation && radius) {
+        searchParams.user_lat = userLocation.lat;
+        searchParams.user_lng = userLocation.lng;
+      }
+      
+      const response = await productsAPI.search(searchParams);
       setResults(response.data);
     } catch (error) {
       console.error('Search error:', error);
     } finally {
       setLoading(false);
     }
-  }, [categoryId, categoryName, sortBy, minPrice, maxPrice, hasDelivery]);
+  }, [categoryId, categoryName, sortBy, minPrice, maxPrice, hasDelivery, isOpenNow, acceptsCard, acceptsCash, radius, userLocation]);
 
   const handleSubmit = (text: string) => {
     setQuery(text);
@@ -79,8 +124,6 @@ export default function SearchScreen() {
   const handleCategorySelect = (category: Category) => {
     setCategoryId(category.category_id);
     setCategoryName(category.name);
-    setShowFilters(false);
-    handleSearch(query, category.category_id);
   };
 
   const clearCategory = () => {
@@ -89,6 +132,22 @@ export default function SearchScreen() {
     if (query) {
       handleSearch(query, undefined);
     }
+  };
+
+  const clearAllFilters = () => {
+    setSortBy('price');
+    setRadius(null);
+    setHasDelivery(false);
+    setIsOpenNow(false);
+    setAcceptsCard(false);
+    setAcceptsCash(false);
+    setCategoryId('');
+    setCategoryName('');
+  };
+
+  const applyFilters = () => {
+    setShowFilters(false);
+    handleSearch(query);
   };
 
   const handleProductPress = (product: SearchResult) => {
@@ -104,6 +163,21 @@ export default function SearchScreen() {
       />
     </View>
   );
+
+  const sortOptions = [
+    { value: 'price', label: 'Сначала дешёвые', icon: 'arrow-up' },
+    { value: 'price_desc', label: 'Сначала дорогие', icon: 'arrow-down' },
+    { value: 'distance', label: 'По расстоянию', icon: 'location' },
+    { value: 'popularity', label: 'По популярности', icon: 'trending-up' },
+    { value: 'rating', label: 'По рейтингу магазина', icon: 'star' },
+  ];
+
+  const radiusOptions = [
+    { value: '500m', label: '500 м' },
+    { value: '1km', label: '1 км' },
+    { value: '3km', label: '3 км' },
+    { value: 'city', label: 'Весь город' },
+  ];
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
@@ -122,19 +196,80 @@ export default function SearchScreen() {
         </View>
         <TouchableOpacity onPress={() => setShowFilters(true)} style={styles.filterButton}>
           <Ionicons name="options" size={24} color="#4F46E5" />
+          {activeFiltersCount > 0 && (
+            <View style={styles.filterBadge}>
+              <Text style={styles.filterBadgeText}>{activeFiltersCount}</Text>
+            </View>
+          )}
         </TouchableOpacity>
       </View>
 
-      {/* Category Badge */}
-      {categoryName && (
-        <View style={styles.categoryBadgeContainer}>
-          <View style={styles.categoryBadge}>
-            <Text style={styles.categoryBadgeText}>{categoryName}</Text>
-            <TouchableOpacity onPress={clearCategory}>
-              <Ionicons name="close-circle" size={18} color="#4F46E5" />
+      {/* Active Filters Row */}
+      {(categoryName || hasDelivery || isOpenNow || acceptsCard || acceptsCash || radius) && (
+        <ScrollView 
+          horizontal 
+          showsHorizontalScrollIndicator={false} 
+          contentContainerStyle={styles.filtersRow}
+        >
+          {categoryName && (
+            <View style={styles.filterChip}>
+              <Text style={styles.filterChipText}>{categoryName}</Text>
+              <TouchableOpacity onPress={clearCategory}>
+                <Ionicons name="close-circle" size={16} color="#4F46E5" />
+              </TouchableOpacity>
+            </View>
+          )}
+          {radius && (
+            <View style={styles.filterChip}>
+              <Ionicons name="location" size={14} color="#4F46E5" />
+              <Text style={styles.filterChipText}>{radiusOptions.find(r => r.value === radius)?.label}</Text>
+              <TouchableOpacity onPress={() => setRadius(null)}>
+                <Ionicons name="close-circle" size={16} color="#4F46E5" />
+              </TouchableOpacity>
+            </View>
+          )}
+          {hasDelivery && (
+            <View style={styles.filterChip}>
+              <Ionicons name="bicycle" size={14} color="#4F46E5" />
+              <Text style={styles.filterChipText}>Доставка</Text>
+              <TouchableOpacity onPress={() => setHasDelivery(false)}>
+                <Ionicons name="close-circle" size={16} color="#4F46E5" />
+              </TouchableOpacity>
+            </View>
+          )}
+          {isOpenNow && (
+            <View style={styles.filterChip}>
+              <Ionicons name="time" size={14} color="#4F46E5" />
+              <Text style={styles.filterChipText}>Открыто</Text>
+              <TouchableOpacity onPress={() => setIsOpenNow(false)}>
+                <Ionicons name="close-circle" size={16} color="#4F46E5" />
+              </TouchableOpacity>
+            </View>
+          )}
+          {acceptsCard && (
+            <View style={styles.filterChip}>
+              <Ionicons name="card" size={14} color="#4F46E5" />
+              <Text style={styles.filterChipText}>Карта</Text>
+              <TouchableOpacity onPress={() => setAcceptsCard(false)}>
+                <Ionicons name="close-circle" size={16} color="#4F46E5" />
+              </TouchableOpacity>
+            </View>
+          )}
+          {acceptsCash && (
+            <View style={styles.filterChip}>
+              <Ionicons name="cash" size={14} color="#4F46E5" />
+              <Text style={styles.filterChipText}>Наличные</Text>
+              <TouchableOpacity onPress={() => setAcceptsCash(false)}>
+                <Ionicons name="close-circle" size={16} color="#4F46E5" />
+              </TouchableOpacity>
+            </View>
+          )}
+          {activeFiltersCount > 1 && (
+            <TouchableOpacity style={styles.clearAllButton} onPress={clearAllFilters}>
+              <Text style={styles.clearAllText}>Сбросить все</Text>
             </TouchableOpacity>
-          </View>
-        </View>
+          )}
+        </ScrollView>
       )}
 
       {/* Results */}
@@ -162,7 +297,7 @@ export default function SearchScreen() {
           <Ionicons name="search-outline" size={64} color="#D1D5DB" />
           <Text style={styles.emptyTitle}>Ничего не найдено</Text>
           <Text style={styles.emptyText}>
-            Попробуйте изменить запрос
+            Попробуйте изменить запрос или фильтры
           </Text>
         </View>
       ) : (
@@ -185,69 +320,173 @@ export default function SearchScreen() {
             </TouchableOpacity>
           </View>
 
-          <View style={styles.filterSection}>
-            <Text style={styles.filterTitle}>Сортировка</Text>
-            <View style={styles.filterOptions}>
-              {[
-                { value: 'price', label: 'По цене' },
-                { value: 'popularity', label: 'По популярности' },
-              ].map((option) => (
-                <TouchableOpacity
-                  key={option.value}
-                  style={[styles.filterOption, sortBy === option.value && styles.filterOptionActive]}
-                  onPress={() => setSortBy(option.value)}
-                >
-                  <Text style={[styles.filterOptionText, sortBy === option.value && styles.filterOptionTextActive]}>
-                    {option.label}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </View>
-
-          <View style={styles.filterSection}>
-            <Text style={styles.filterTitle}>Категория</Text>
-            <View style={styles.categoriesGrid}>
-              {categories.map((cat) => (
-                <TouchableOpacity
-                  key={cat.category_id}
-                  style={[styles.categoryOption, categoryId === cat.category_id && styles.categoryOptionActive]}
-                  onPress={() => handleCategorySelect(cat)}
-                >
-                  <Text style={[styles.categoryOptionText, categoryId === cat.category_id && styles.categoryOptionTextActive]}>
-                    {cat.name}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </View>
-
-          <View style={styles.filterSection}>
-            <Text style={styles.filterTitle}>Доставка</Text>
-            <TouchableOpacity
-              style={[styles.filterOption, hasDelivery && styles.filterOptionActive]}
-              onPress={() => setHasDelivery(hasDelivery ? undefined : true)}
-            >
-              <Ionicons
-                name={hasDelivery ? 'checkbox' : 'square-outline'}
-                size={20}
-                color={hasDelivery ? '#4F46E5' : '#6B7280'}
-              />
-              <Text style={[styles.filterOptionText, hasDelivery && styles.filterOptionTextActive]}>
-                Только с доставкой
+          <ScrollView style={styles.modalScroll}>
+            {/* Sort Section */}
+            <View style={styles.filterSection}>
+              <Text style={styles.filterTitle}>
+                <Ionicons name="swap-vertical" size={18} color="#4F46E5" /> Сортировка
               </Text>
+              <View style={styles.filterOptions}>
+                {sortOptions.map((option) => (
+                  <TouchableOpacity
+                    key={option.value}
+                    style={[styles.sortOption, sortBy === option.value && styles.sortOptionActive]}
+                    onPress={() => setSortBy(option.value)}
+                  >
+                    <Ionicons 
+                      name={option.icon as any} 
+                      size={18} 
+                      color={sortBy === option.value ? '#4F46E5' : '#6B7280'} 
+                    />
+                    <Text style={[styles.sortOptionText, sortBy === option.value && styles.sortOptionTextActive]}>
+                      {option.label}
+                    </Text>
+                    {sortBy === option.value && (
+                      <Ionicons name="checkmark-circle" size={20} color="#4F46E5" />
+                    )}
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+
+            {/* Radius Section */}
+            <View style={styles.filterSection}>
+              <Text style={styles.filterTitle}>
+                <Ionicons name="locate" size={18} color="#4F46E5" /> Радиус поиска
+              </Text>
+              {!userLocation && (
+                <Text style={styles.locationHint}>
+                  Включите геолокацию для поиска по расстоянию
+                </Text>
+              )}
+              <View style={styles.radiusOptions}>
+                {radiusOptions.map((option) => (
+                  <TouchableOpacity
+                    key={option.value}
+                    style={[
+                      styles.radiusOption,
+                      radius === option.value && styles.radiusOptionActive,
+                      !userLocation && styles.radiusOptionDisabled
+                    ]}
+                    onPress={() => userLocation && setRadius(radius === option.value ? null : option.value)}
+                    disabled={!userLocation}
+                  >
+                    <Text style={[
+                      styles.radiusOptionText, 
+                      radius === option.value && styles.radiusOptionTextActive,
+                      !userLocation && styles.radiusOptionTextDisabled
+                    ]}>
+                      {option.label}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+
+            {/* Category Section */}
+            <View style={styles.filterSection}>
+              <Text style={styles.filterTitle}>
+                <Ionicons name="grid" size={18} color="#4F46E5" /> Категория
+              </Text>
+              <View style={styles.categoriesGrid}>
+                {categories.map((cat) => (
+                  <TouchableOpacity
+                    key={cat.category_id}
+                    style={[styles.categoryOption, categoryId === cat.category_id && styles.categoryOptionActive]}
+                    onPress={() => handleCategorySelect(cat)}
+                  >
+                    <Text style={[styles.categoryOptionText, categoryId === cat.category_id && styles.categoryOptionTextActive]}>
+                      {cat.name}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+
+            {/* Store Filters Section */}
+            <View style={styles.filterSection}>
+              <Text style={styles.filterTitle}>
+                <Ionicons name="storefront" size={18} color="#4F46E5" /> Фильтры магазинов
+              </Text>
+              
+              <TouchableOpacity
+                style={styles.checkboxOption}
+                onPress={() => setIsOpenNow(!isOpenNow)}
+              >
+                <Ionicons
+                  name={isOpenNow ? 'checkbox' : 'square-outline'}
+                  size={24}
+                  color={isOpenNow ? '#4F46E5' : '#9CA3AF'}
+                />
+                <View style={styles.checkboxContent}>
+                  <Text style={styles.checkboxLabel}>Только открыто сейчас</Text>
+                  <Text style={styles.checkboxHint}>Показать только работающие магазины</Text>
+                </View>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.checkboxOption}
+                onPress={() => setHasDelivery(!hasDelivery)}
+              >
+                <Ionicons
+                  name={hasDelivery ? 'checkbox' : 'square-outline'}
+                  size={24}
+                  color={hasDelivery ? '#4F46E5' : '#9CA3AF'}
+                />
+                <View style={styles.checkboxContent}>
+                  <Text style={styles.checkboxLabel}>Есть доставка</Text>
+                  <Text style={styles.checkboxHint}>Магазины с доставкой товаров</Text>
+                </View>
+              </TouchableOpacity>
+            </View>
+
+            {/* Payment Methods Section */}
+            <View style={styles.filterSection}>
+              <Text style={styles.filterTitle}>
+                <Ionicons name="wallet" size={18} color="#4F46E5" /> Способ оплаты
+              </Text>
+              
+              <TouchableOpacity
+                style={styles.checkboxOption}
+                onPress={() => setAcceptsCard(!acceptsCard)}
+              >
+                <Ionicons
+                  name={acceptsCard ? 'checkbox' : 'square-outline'}
+                  size={24}
+                  color={acceptsCard ? '#4F46E5' : '#9CA3AF'}
+                />
+                <View style={styles.checkboxContent}>
+                  <Ionicons name="card" size={20} color="#6B7280" />
+                  <Text style={styles.checkboxLabel}>Оплата картой</Text>
+                </View>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.checkboxOption}
+                onPress={() => setAcceptsCash(!acceptsCash)}
+              >
+                <Ionicons
+                  name={acceptsCash ? 'checkbox' : 'square-outline'}
+                  size={24}
+                  color={acceptsCash ? '#4F46E5' : '#9CA3AF'}
+                />
+                <View style={styles.checkboxContent}>
+                  <Ionicons name="cash" size={20} color="#6B7280" />
+                  <Text style={styles.checkboxLabel}>Оплата наличными</Text>
+                </View>
+              </TouchableOpacity>
+            </View>
+          </ScrollView>
+
+          {/* Action Buttons */}
+          <View style={styles.modalActions}>
+            <TouchableOpacity style={styles.clearButton} onPress={clearAllFilters}>
+              <Text style={styles.clearButtonText}>Сбросить</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.applyButton} onPress={applyFilters}>
+              <Text style={styles.applyButtonText}>Применить</Text>
             </TouchableOpacity>
           </View>
-
-          <TouchableOpacity
-            style={styles.applyButton}
-            onPress={() => {
-              setShowFilters(false);
-              handleSearch(query);
-            }}
-          >
-            <Text style={styles.applyButtonText}>Применить</Text>
-          </TouchableOpacity>
         </SafeAreaView>
       </Modal>
     </SafeAreaView>
@@ -274,25 +513,52 @@ const styles = StyleSheet.create({
   },
   filterButton: {
     padding: 4,
+    position: 'relative',
   },
-  categoryBadgeContainer: {
+  filterBadge: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    backgroundColor: '#EF4444',
+    borderRadius: 10,
+    width: 18,
+    height: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterBadgeText: {
+    color: '#FFF',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  filtersRow: {
     paddingHorizontal: 16,
-    paddingBottom: 8,
+    paddingBottom: 12,
+    gap: 8,
   },
-  categoryBadge: {
+  filterChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    alignSelf: 'flex-start',
     backgroundColor: '#EEF2FF',
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 20,
-    gap: 8,
+    gap: 6,
+    marginRight: 8,
   },
-  categoryBadgeText: {
+  filterChipText: {
     fontSize: 13,
     fontWeight: '600',
     color: '#4F46E5',
+  },
+  clearAllButton: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  clearAllText: {
+    fontSize: 13,
+    color: '#EF4444',
+    fontWeight: '600',
   },
   loadingContainer: {
     flex: 1,
@@ -352,43 +618,80 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#1F2937',
   },
+  modalScroll: {
+    flex: 1,
+  },
   filterSection: {
     padding: 16,
     borderBottomWidth: 1,
     borderBottomColor: '#F3F4F6',
   },
   filterTitle: {
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '600',
     color: '#1F2937',
-    marginBottom: 12,
+    marginBottom: 16,
   },
   filterOptions: {
+    gap: 8,
+  },
+  sortOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    backgroundColor: '#F9FAFB',
+    gap: 12,
+  },
+  sortOptionActive: {
+    backgroundColor: '#EEF2FF',
+  },
+  sortOptionText: {
+    flex: 1,
+    fontSize: 15,
+    color: '#6B7280',
+  },
+  sortOptionTextActive: {
+    color: '#4F46E5',
+    fontWeight: '600',
+  },
+  radiusOptions: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
   },
-  filterOption: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 20,
-    borderWidth: 1,
+  radiusOption: {
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderRadius: 24,
+    borderWidth: 2,
     borderColor: '#E5E7EB',
-    gap: 8,
+    backgroundColor: '#FFF',
   },
-  filterOptionActive: {
-    backgroundColor: '#EEF2FF',
+  radiusOptionActive: {
+    backgroundColor: '#4F46E5',
     borderColor: '#4F46E5',
   },
-  filterOptionText: {
+  radiusOptionDisabled: {
+    opacity: 0.5,
+  },
+  radiusOptionText: {
     fontSize: 14,
+    fontWeight: '600',
     color: '#6B7280',
   },
-  filterOptionTextActive: {
-    color: '#4F46E5',
-    fontWeight: '600',
+  radiusOptionTextActive: {
+    color: '#FFF',
+  },
+  radiusOptionTextDisabled: {
+    color: '#9CA3AF',
+  },
+  locationHint: {
+    fontSize: 13,
+    color: '#F59E0B',
+    marginBottom: 12,
+    fontStyle: 'italic',
   },
   categoriesGrid: {
     flexDirection: 'row',
@@ -414,8 +717,50 @@ const styles = StyleSheet.create({
     color: '#4F46E5',
     fontWeight: '600',
   },
+  checkboxOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    gap: 12,
+  },
+  checkboxContent: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  checkboxLabel: {
+    fontSize: 15,
+    color: '#1F2937',
+    fontWeight: '500',
+  },
+  checkboxHint: {
+    fontSize: 13,
+    color: '#9CA3AF',
+    marginTop: 2,
+  },
+  modalActions: {
+    flexDirection: 'row',
+    padding: 16,
+    gap: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#E5E7EB',
+  },
+  clearButton: {
+    flex: 1,
+    paddingVertical: 16,
+    borderRadius: 12,
+    borderWidth: 2,
+    borderColor: '#E5E7EB',
+    alignItems: 'center',
+  },
+  clearButtonText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#6B7280',
+  },
   applyButton: {
-    margin: 16,
+    flex: 2,
     backgroundColor: '#4F46E5',
     paddingVertical: 16,
     borderRadius: 12,

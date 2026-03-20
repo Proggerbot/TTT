@@ -845,6 +845,36 @@ async def get_products(
     
     return [Product(**p) for p in products]
 
+def is_store_open_now(working_hours: Optional[dict]) -> bool:
+    """Check if store is currently open based on working hours"""
+    if not working_hours:
+        return True  # Assume open if no hours specified
+    
+    now = datetime.now()
+    day_names = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
+    today = day_names[now.weekday()]
+    
+    hours_today = working_hours.get(today)
+    if not hours_today:
+        return False
+    
+    # Parse hours like "09:00-21:00"
+    try:
+        if '-' in hours_today:
+            open_time, close_time = hours_today.split('-')
+            open_hour, open_min = map(int, open_time.strip().split(':'))
+            close_hour, close_min = map(int, close_time.strip().split(':'))
+            
+            current_minutes = now.hour * 60 + now.minute
+            open_minutes = open_hour * 60 + open_min
+            close_minutes = close_hour * 60 + close_min
+            
+            return open_minutes <= current_minutes <= close_minutes
+    except:
+        pass
+    
+    return True  # Default to open if can't parse
+
 @api_router.get("/products/search")
 async def search_products(
     q: str,
@@ -853,12 +883,17 @@ async def search_products(
     max_price: Optional[float] = None,
     has_delivery: Optional[bool] = None,
     is_open_now: Optional[bool] = None,
-    sort_by: Optional[str] = "price",  # price, distance, popularity
+    accepts_card: Optional[bool] = None,
+    accepts_cash: Optional[bool] = None,
+    radius: Optional[str] = None,  # "500m", "1km", "3km", "city"
+    user_lat: Optional[float] = None,
+    user_lng: Optional[float] = None,
+    sort_by: Optional[str] = "price",  # price, distance, popularity, rating
     limit: int = Query(default=50, le=100),
     offset: int = 0,
     request: Request = None
 ):
-    """Search products and group by product name"""
+    """Search products and group by product name with advanced filters"""
     # Save search to history if user is logged in
     user = await get_current_user(request)
     if user:
@@ -869,7 +904,7 @@ async def search_products(
             "created_at": datetime.now(timezone.utc)
         })
     
-    # Build query
+    # Build product query
     query = {
         "$or": [
             {"name": {"$regex": q, "$options": "i"}},
@@ -888,22 +923,74 @@ async def search_products(
     # Get products
     products = await db.products.find(query, {"_id": 0}).to_list(500)
     
-    # Filter by store criteria
-    if has_delivery is not None or is_open_now is not None:
-        store_ids = list(set(p["store_id"] for p in products))
-        store_query = {"store_id": {"$in": store_ids}, "status": StoreStatus.VERIFIED}
-        if has_delivery:
-            store_query["has_delivery"] = True
+    if not products:
+        return []
+    
+    # Get all store IDs from products
+    store_ids = list(set(p["store_id"] for p in products))
+    
+    # Build store filter query
+    store_query = {"store_id": {"$in": store_ids}, "status": StoreStatus.VERIFIED}
+    
+    if has_delivery:
+        store_query["has_delivery"] = True
+    if accepts_card:
+        store_query["payment_methods"] = {"$in": ["card"]}
+    if accepts_cash:
+        store_query["payment_methods"] = {"$in": ["cash"]}
+    
+    # Get filtered stores
+    stores = await db.stores.find(store_query, {"_id": 0}).to_list(500)
+    
+    # Additional filters that need Python processing
+    filtered_stores = []
+    for store in stores:
+        # Filter by open now
+        if is_open_now and not is_store_open_now(store.get("working_hours")):
+            continue
         
-        valid_stores = await db.stores.find(store_query, {"_id": 0, "store_id": 1}).to_list(500)
-        valid_store_ids = set(s["store_id"] for s in valid_stores)
-        products = [p for p in products if p["store_id"] in valid_store_ids]
+        # Filter by radius (if user location provided)
+        if radius and user_lat is not None and user_lng is not None:
+            store_lat = store.get("address", {}).get("lat")
+            store_lng = store.get("address", {}).get("lng")
+            
+            if store_lat and store_lng:
+                # Calculate distance (simple approximation)
+                import math
+                lat_diff = abs(user_lat - store_lat)
+                lng_diff = abs(user_lng - store_lng)
+                # Approximate distance in km (1 degree ≈ 111 km)
+                distance_km = math.sqrt((lat_diff * 111) ** 2 + (lng_diff * 111 * math.cos(math.radians(user_lat))) ** 2)
+                store["_distance"] = distance_km
+                
+                # Apply radius filter
+                radius_km = {
+                    "500m": 0.5,
+                    "1km": 1.0,
+                    "3km": 3.0,
+                    "city": 50.0  # 50km for "whole city"
+                }.get(radius, 50.0)
+                
+                if distance_km > radius_km:
+                    continue
+            else:
+                store["_distance"] = 999  # No location data
+        else:
+            store["_distance"] = 0
+        
+        filtered_stores.append(store)
+    
+    valid_store_ids = set(s["store_id"] for s in filtered_stores)
+    store_map = {s["store_id"]: s for s in filtered_stores}
+    
+    # Filter products by valid stores
+    products = [p for p in products if p["store_id"] in valid_store_ids]
     
     # Group by product name (normalized)
     grouped = {}
     for product in products:
-        # Normalize name for grouping
         normalized_name = product["name"].lower().strip()
+        store = store_map.get(product["store_id"], {})
         
         if normalized_name not in grouped:
             grouped[normalized_name] = {
@@ -913,37 +1000,65 @@ async def search_products(
                 "brand": product.get("brand"),
                 "photo": product["photos"][0] if product.get("photos") else None,
                 "products": [],
+                "stores": [],
                 "min_price": product["price"],
-                "max_price": product["price"]
+                "max_price": product["price"],
+                "min_distance": store.get("_distance", 999),
+                "max_rating": store.get("rating", 0)
             }
         
         grouped[normalized_name]["products"].append(product)
+        grouped[normalized_name]["stores"].append(store)
         grouped[normalized_name]["min_price"] = min(grouped[normalized_name]["min_price"], product["price"])
         grouped[normalized_name]["max_price"] = max(grouped[normalized_name]["max_price"], product["price"])
+        grouped[normalized_name]["min_distance"] = min(grouped[normalized_name]["min_distance"], store.get("_distance", 999))
+        grouped[normalized_name]["max_rating"] = max(grouped[normalized_name]["max_rating"], store.get("rating", 0))
     
-    # Convert to list and add stores count
+    # Convert to list
     results = []
     for name, data in grouped.items():
-        results.append(SearchResult(
-            product_id=data["products"][0]["product_id"],
-            name=data["name"],
-            description=data.get("description"),
-            category_id=data["category_id"],
-            min_price=data["min_price"],
-            max_price=data["max_price"],
-            stores_count=len(set(p["store_id"] for p in data["products"])),
-            photo=data.get("photo"),
-            brand=data.get("brand")
-        ))
+        results.append({
+            "product_id": data["products"][0]["product_id"],
+            "name": data["name"],
+            "description": data.get("description"),
+            "category_id": data["category_id"],
+            "min_price": data["min_price"],
+            "max_price": data["max_price"],
+            "stores_count": len(set(p["store_id"] for p in data["products"])),
+            "photo": data.get("photo"),
+            "brand": data.get("brand"),
+            "min_distance": data["min_distance"],
+            "max_rating": data["max_rating"]
+        })
     
     # Sort
     if sort_by == "price":
-        results.sort(key=lambda x: x.min_price)
+        results.sort(key=lambda x: x["min_price"])
+    elif sort_by == "price_desc":
+        results.sort(key=lambda x: x["min_price"], reverse=True)
+    elif sort_by == "distance":
+        results.sort(key=lambda x: x["min_distance"])
     elif sort_by == "popularity":
-        results.sort(key=lambda x: x.stores_count, reverse=True)
+        results.sort(key=lambda x: x["stores_count"], reverse=True)
+    elif sort_by == "rating":
+        results.sort(key=lambda x: x["max_rating"], reverse=True)
     
-    # Paginate
-    return results[offset:offset + limit]
+    # Convert to SearchResult format and paginate
+    final_results = []
+    for r in results[offset:offset + limit]:
+        final_results.append(SearchResult(
+            product_id=r["product_id"],
+            name=r["name"],
+            description=r.get("description"),
+            category_id=r["category_id"],
+            min_price=r["min_price"],
+            max_price=r["max_price"],
+            stores_count=r["stores_count"],
+            photo=r.get("photo"),
+            brand=r.get("brand")
+        ))
+    
+    return final_results
 
 @api_router.get("/products/trending")
 async def get_trending_products(limit: int = 10):
