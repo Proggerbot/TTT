@@ -1,0 +1,209 @@
+**original_problem_statement:**
+The user wants to build a web application called НаМесте (On The Spot), which functions as a unified platform for city residents to instantly find any product in nearby physical stores. Stores can list their inventory for free to attract customers.
+
+**PRODUCT REQUIREMENTS:**
+
+**Phase 1: Buyer Functionality (Frontend)**
+-   **Home Page:** Large search bar, quick category icons, Currently Searching block, Recently Added Products carousel, and a I am a Store button.
+-   **Search & Results:** Search by text, results grouped by product, then by store. Product cards should show photo, name, price range, and number of nearby stores. A slide-out panel should contain filters: search radius, sorting (price, distance, popularity), Open Now, payment method, and Has Delivery.
+-   **Product Detail Page:** Photo gallery, name, description, a map showing all stores with the product, and a list of these stores with details (name, distance, price, availability, contact buttons, route planning, data freshness).
+-   **Buyer Features:** Subscribe to price changes, Found it cheaper? feedback button, search history, favorite stores, product QR codes.
+-   **Buyer Profile:** Sections for subscriptions, favorite stores, search history, reviews, notifications, and profile settings.
+
+**Phase 2: Store Functionality (Back-office)**
+-   **Registration & Verification:** Multi-step form (name, address, etc.), document upload (optional for now), phone confirmation, and admin moderation.
+-   **Dashboard:** Counters for views/clicks, activity graph, recent products, platform notifications.
+-   **Product Management:** Simple and advanced modes for adding products, mass price editing, Excel/CSV import/export, and product statuses (in stock, low stock, on order, coming soon).
+-   **Store Profile Management:** Address, hours, contacts, payment methods, delivery options, photos.
+-   **Promotions:** Create discounts, gifts, product of the day, happy hours.
+-   **Analytics:** Basic free reports (views, clicks), with premium reports as a future goal.
+
+**Phase 3: Admin Panel**
+-   Moderation of stores and products.
+-   Category management.
+-   User management.
+-   Review and rating system moderation.
+
+**Phase 4: Recent User Requests (High Priority)**
+1.  Make the entire search bar area on the home page clickable, not just the magnifying glass icon.
+2.  Allow stores to edit product cards from any section where they appear.
+3.  Implement product search within category pages.
+4.  Implement search for the nearest stores based on user location, sorted by increasing distance.
+5.  Display the user's current location (e.g., city/district) at the top of the main page for both buyers and stores.
+6.  Allow users to add up to 3 profiles (e.g., personal and business) and easily switch between them.
+7.  Implement real SMS or email verification for user and store registration.
+8.  Implement store moderation based on Taxpayer Identification Number (ИНН).
+9.  In search results, display each store selling the same product as a separate entry.
+
+**User's preferred language**: русский (Russian)
+
+**what currently exists?**
+A full-stack MVP has been developed using Expo (React Native) for the frontend and FastAPI with MongoDB for the backend.
+- **Backend:** Features a robust API with endpoints for user/store registration and login, product and category management (CRUD), and a comprehensive search endpoint that supports filtering and sorting.
+- **Frontend:** A multi-tab mobile application built with Expo Router. It includes a home page with categories and recently added products, a search page with an advanced filter modal, product detail pages, user/store profile pages, and forms for login, registration, and adding products (including photo uploads via base64).
+- **Functionality:** Users can search for products, apply filters (price, category, availability, etc.), and view results. Store owners can register, get verified by an admin, and add products with photos.
+
+**Last working item**:
+-   **Last item agent was working:** The agent began implementing a list of 9 new features requested by the user. The work started with two items:
+    1.  Making the home page search bar fully clickable.
+    2.  Adding an Edit button to the  component for store owners.
+    The agent modified  to handle the search bar click area and location display, and overwrote  to include the edit button logic.
+-   **Status:** IN PROGRESS
+-   **Agent Testing Done:** N
+-   **Which testing method agent to use?** frontend testing agent
+-   **User Testing Done:** N
+
+**All Pending/In progress Issue list**:
+The main pending item is the list of new features requested by the user.
+
+-   **Issue 1:** Implement 9 new features requested by the user (P0)
+
+    -   **Attempted fixes:** The agent started by modifying  and  to address requests #1, #2 and #5.
+    -   **Next debug checklist:**
+        1.  Verify that the entire search bar on the home page navigates to the search screen.
+        2.  Verify the Edit button appears on product cards only for the store owner and that it navigates to an edit page (which needs to be created).
+        3.  Verify the user's location is being fetched and displayed correctly on the home page.
+        4.  Proceed with the implementation of the remaining 7 features.
+    -   **Why fix this issue and what will be achieved with the fix?** To fulfill the user's request for enhanced functionality and improved user experience.
+    -   **Status:** IN PROGRESS
+    -   **Is recurring issue?** N
+    -   **Should Test frontend/backend/both after fix?** Both. Frontend for UI changes and Backend for new logic (multi-profile, verification, moderation).
+    -   **Blocked on other issue:** None.
+
+**In progress Task List**:
+-   **Task 1:** Complete implementation of 9 new user-requested features.
+    -   **Where to resume:** The agent has already modified the home page () and the product card component (). The next logical steps are:
+        1.  Create the product editing page ().
+        2.  Implement the category-specific search functionality.
+        3.  Refactor the backend and frontend auth systems to support multi-profile switching.
+        4.  Integrate email/SMS verification service.
+        5.  Add INN validation logic to the backend for store moderation.
+    -   **What will be achieved with this?** The application will be significantly more powerful and user-friendly, aligning with the user's vision.
+    -   **Status:** IN PROGRESS
+    -   **Should Test frontend/backend/both after fix?** Both.
+    -   **Blocked on something:** None.
+
+**Upcoming and Future Tasks**
+-   **Upcoming Tasks (P0):**
+    -   **Task:** Implement search within categories. (, )
+    -   **Task:** Implement search for nearby stores sorted by distance. ( search endpoint needs to properly use geo-coordinates).
+    -   **Task:** Implement multi-profile support (up to 3 profiles) for users. (Requires significant refactoring of auth logic in  and backend ).
+    -   **Task:** Implement real email/SMS verification. (Requires integration with a third-party service).
+    -   **Task:** Implement store moderation by Tax ID (ИНН). (Requires adding a field to the  model and a validation step in ).
+    -   **Task:** Modify search results to show each store as a separate item for the same product. (Requires changing the aggregation logic in the  endpoint in ).
+
+-   **Future Tasks (P1):**
+    -   Integration with Yandex.Maps for displaying stores on a map.
+    -   Push notifications for price drops.
+    -   A full-fledged review and rating system with moderation.
+    -   Found it cheaper? feedback mechanism.
+    -   QR code generation for products.
+    -   Advanced analytics for stores.
+
+**Completed work in this session**
+-   **Backend:**
+    -   Created a full suite of FastAPI endpoints for managing users, stores, categories, and products.
+    -   Implemented a comprehensive search API () with support for text queries, filtering (category, price, availability, delivery, payment method), sorting (price, popularity, rating), and pagination.
+    -   Set up initial data seeding for categories and an admin user.
+    -   Implemented product image handling via base64 strings.
+-   **Frontend:**
+    -   Established the app structure using Expo Router with tab navigation ().
+    -   Created UI for Home, Categories, Profile, Login, Registration, Store Registration, and Product Creation.
+    -   Implemented a home page displaying location, a clickable search bar, category icons, and a list of recent products ().
+    -   Built a search page with a modal for advanced filters, leveraging  for distance-based sorting ().
+    -   Created a reusable  component ().
+    -   Added functionality for stores to add products, including uploading up to 5 photos ().
+    -   Added necessary permissions for camera, gallery, and location to .
+-   **Testing:**
+    -   The backend was successfully tested using custom  scripts and the  agent.
+    -   The frontend UI/UX was verified at various stages using the .
+
+**Earlier issues found/mentioned but not fixed**
+-   **Issue 1:** 
+    -   **Debug checklist:** This warning appeared multiple times in the Expo logs. It's often caused by stray characters (like spaces or dots) between JSX tags in React Native components. A global search for  or  in  files might help locate the issue. The agent suspected  but this was a false lead. The issue appears non-critical as the app renders correctly, but it pollutes the logs.
+    -   **Why to solve this issue and what will be achieved with this?** To maintain clean code and avoid potential rendering issues on different platforms or future React Native versions.
+    -   **Should Test frontend/backend/both after fix:** Frontend.
+    -   **Is recurring issue?** Y
+
+**Known issue recurrence from previous fork**
+-   Not applicable, this is the first summary.
+
+**Code Architecture**
+
+
+**Key Technical Concepts**
+-   **Frontend:** React Native, Expo, Expo Router, TypeScript, Zustand (for state management), Axios.
+-   **Backend:** Python, FastAPI, Pydantic (for data validation), MongoDB (with  for async access), JWT (for authentication).
+-   **Architecture:** Full-stack monorepo with a mobile-first approach. File-based routing on the frontend. RESTful API on the backend.
+
+**key DB schema**
+-   **users:** 
+-   **stores:** 
+-   **products:** 
+-   **categories:** 
+
+**changes in tech stack**
+-   No changes from the initially defined stack.
+
+**All files of reference**
+-   : The core backend application containing all API logic and database models.
+-   : Implements the search functionality and the complex filter modal.
+-   : The main home screen of the application.
+-   : A key reusable component for displaying product information.
+-   : The form for stores to add new products, including photo uploads.
+-   : Zustand store for managing authentication state.
+-   : Expo configuration file, updated with permissions for location, camera, and gallery.
+
+**Areas that need refactoring**:
+-   The authentication system (, login/register screens, and backend JWT logic) will need significant refactoring to support the upcoming multi-profile feature.
+-   The search endpoint in  might need to be refactored to change how products are grouped and displayed, as per the new user request.
+
+**key api endpoints**
+-   : Register a new buyer.
+-   : Log in a user (buyer or store).
+-   : Register a new store.
+-   : The main search endpoint with various query parameters for filtering and sorting.
+-   : Get recently added products for the home page.
+-   : Get the list of all product categories.
+-   : Add a new product for the logged-in store.
+-   : Admin endpoint to verify a store.
+
+**Critical Info for New Agent**
+-   The project is in the middle of a feature implementation cycle based on a list of 9 user requests. You must continue this work.
+-   Authentication is currently based on a single profile per user. The request for multi-profile support is a major architectural change.
+-   Images are handled as  strings stored directly in the MongoDB  collection.
+-   Location services depend on . Permissions have been added to .
+-   The primary user language is Russian. All user-facing communication should be in Russian.
+
+**documents and test reports created in this job**
+-   : Contains the protocol and results from backend testing.
+-   : A temporary file used for early testing of authentication flows.
+
+**Last 10 User Messages and any pending HUMAN messages**
+1.  **User:** Requests 9 new features, including a clickable search bar, product editing, category search, nearby store search, location display, multi-profile support, real verification, store moderation, and individual store listings. (IN PROGRESS)
+2.  **Agent:** Acknowledges the request and starts working on the first item: making the search block clickable.
+3.  **Agent:** Modifies the home page to make the search bar fully clickable and to display user location.
+4.  **Agent:** Modifies the  component to add an Edit button for store owners.
+5.  All previous messages relate to the successful implementation and testing of the initial MVP, including adding filters and product photos.
+
+**Project Health Check:**
+-   **Working:** The core application is functional. User/store registration, product creation, search, and filtering are implemented and have been tested.
+-   **Broken:** Nothing is critically broken, but the application is mid-feature-update, so some parts may be incomplete.
+-   **Mocked:** No data is currently mocked; the application interacts with a live MongoDB database.
+
+**3rd Party Integrations**
+-   ****: Used for fetching user's geolocation for distance-based sorting and search radius.
+-   ****: Used for selecting images from the camera or gallery for product photos.
+
+**Testing status**
+-   **Testing agent used after significant changes:** YES ( was used).
+-   **Troubleshoot agent used after agent stuck in loop:** NO.
+-   **Test files created:** None, testing was performed via  scripts and the testing agent.
+-   **Known regressions:** None identified.
+
+**Credentials to test flow:**
+-   **Admin:**  / 
+
+**What agent forgot to execute**
+-   The agent started work on a list of 9 user-requested features but only addressed parts of requests #1, #2, and #5. The remaining features are untouched and represent the immediate work to be done.
+-   A dedicated product edit page, which is now required by the new Edit button on product cards, has not been created yet.

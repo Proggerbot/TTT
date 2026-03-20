@@ -12,11 +12,12 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
+import * as Location from 'expo-location';
 import { SearchBar } from '../../src/components/SearchBar';
 import { ProductCard } from '../../src/components/ProductCard';
 import { CategoryIcon } from '../../src/components/CategoryIcon';
-import { categoriesAPI, productsAPI } from '../../src/utils/api';
-import { Category, Product } from '../../src/types';
+import { categoriesAPI, productsAPI, storesAPI } from '../../src/utils/api';
+import { Category, Product, Store } from '../../src/types';
 import { useAuthStore } from '../../src/store/authStore';
 
 export default function HomeScreen() {
@@ -24,9 +25,12 @@ export default function HomeScreen() {
   const { user, isAuthenticated } = useAuthStore();
   const [categories, setCategories] = useState<Category[]>([]);
   const [recentProducts, setRecentProducts] = useState<Product[]>([]);
+  const [nearbyStores, setNearbyStores] = useState<Store[]>([]);
   const [trending, setTrending] = useState<{ query: string; count: number }[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [locationName, setLocationName] = useState<string | null>(null);
+  const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(null);
 
   const loadData = useCallback(async () => {
     try {
@@ -46,13 +50,48 @@ export default function HomeScreen() {
     }
   }, []);
 
+  const getLocation = useCallback(async () => {
+    try {
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== 'granted') {
+        setLocationName('Местоположение не определено');
+        return;
+      }
+
+      const location = await Location.getCurrentPositionAsync({});
+      setUserLocation({
+        lat: location.coords.latitude,
+        lng: location.coords.longitude,
+      });
+
+      // Get address from coordinates
+      const [address] = await Location.reverseGeocodeAsync({
+        latitude: location.coords.latitude,
+        longitude: location.coords.longitude,
+      });
+
+      if (address) {
+        const parts = [];
+        if (address.district) parts.push(address.district);
+        else if (address.subregion) parts.push(address.subregion);
+        if (address.city) parts.push(address.city);
+        setLocationName(parts.join(', ') || address.city || 'Местоположение определено');
+      }
+    } catch (error) {
+      console.log('Location error:', error);
+      setLocationName('Не удалось определить');
+    }
+  }, []);
+
   useEffect(() => {
     loadData();
-  }, [loadData]);
+    getLocation();
+  }, [loadData, getLocation]);
 
   const handleRefresh = () => {
     setRefreshing(true);
     loadData();
+    getLocation();
   };
 
   const handleSearch = (query: string) => {
@@ -66,6 +105,8 @@ export default function HomeScreen() {
   const handleProductPress = (product: Product) => {
     router.push(`/product/${product.product_id}`);
   };
+
+  const isStoreOwner = user?.role === 'store';
 
   if (loading) {
     return (
@@ -87,6 +128,15 @@ export default function HomeScreen() {
         }
         showsVerticalScrollIndicator={false}
       >
+        {/* Location Header */}
+        <TouchableOpacity style={styles.locationHeader} onPress={getLocation}>
+          <Ionicons name="location" size={18} color="#4F46E5" />
+          <Text style={styles.locationText} numberOfLines={1}>
+            {locationName || 'Определение местоположения...'}
+          </Text>
+          <Ionicons name="chevron-down" size={16} color="#6B7280" />
+        </TouchableOpacity>
+
         {/* Header */}
         <View style={styles.header}>
           <View style={styles.headerTop}>
@@ -97,7 +147,7 @@ export default function HomeScreen() {
             <TouchableOpacity
               style={styles.storeButton}
               onPress={() => {
-                if (user?.role === 'store') {
+                if (isStoreOwner) {
                   router.push('/profile');
                 } else {
                   router.push('/store-register');
@@ -105,17 +155,20 @@ export default function HomeScreen() {
               }}
             >
               <Ionicons name="storefront-outline" size={18} color="#4F46E5" />
-              <Text style={styles.storeButtonText}>Я — магазин</Text>
+              <Text style={styles.storeButtonText}>{isStoreOwner ? 'Мой магазин' : 'Я — магазин'}</Text>
             </TouchableOpacity>
           </View>
 
-          {/* Search Bar */}
+          {/* Search Bar - Entire block is clickable */}
           <TouchableOpacity
             style={styles.searchContainer}
             onPress={() => router.push('/search')}
             activeOpacity={0.8}
           >
-            <SearchBar placeholder="Введите название товара..." />
+            <View style={styles.searchBarWrapper}>
+              <Ionicons name="search" size={20} color="#9CA3AF" />
+              <Text style={styles.searchPlaceholder}>Введите название товара...</Text>
+            </View>
           </TouchableOpacity>
         </View>
 
@@ -158,7 +211,12 @@ export default function HomeScreen() {
         {/* Recent Products */}
         {recentProducts.length > 0 && (
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Недавно добавленные</Text>
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionTitle}>Недавно добавленные</Text>
+              <TouchableOpacity onPress={() => router.push('/search')}>
+                <Text style={styles.seeAllText}>Все</Text>
+              </TouchableOpacity>
+            </View>
             <FlatList
               data={recentProducts}
               horizontal
@@ -167,7 +225,12 @@ export default function HomeScreen() {
               contentContainerStyle={styles.productsRow}
               renderItem={({ item }) => (
                 <View style={styles.productCardContainer}>
-                  <ProductCard product={item} onPress={() => handleProductPress(item)} />
+                  <ProductCard 
+                    product={item} 
+                    onPress={() => handleProductPress(item)}
+                    showEditButton={isStoreOwner && item.store_id === user?.user_id}
+                    onEdit={() => router.push({ pathname: '/store-panel/edit-product', params: { id: item.product_id } })}
+                  />
                 </View>
               )}
             />
@@ -205,9 +268,23 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingBottom: 24,
   },
+  locationHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    backgroundColor: '#EEF2FF',
+    gap: 8,
+  },
+  locationText: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '500',
+    color: '#4B5563',
+  },
   header: {
     padding: 16,
-    paddingTop: 8,
+    paddingTop: 12,
   },
   headerTop: {
     flexDirection: 'row',
@@ -242,8 +319,28 @@ const styles = StyleSheet.create({
   searchContainer: {
     marginTop: 8,
   },
+  searchBarWrapper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F3F4F6',
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    height: 48,
+    gap: 12,
+  },
+  searchPlaceholder: {
+    fontSize: 16,
+    color: '#9CA3AF',
+  },
   section: {
     marginTop: 24,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    marginBottom: 12,
   },
   sectionTitle: {
     fontSize: 18,
@@ -251,6 +348,11 @@ const styles = StyleSheet.create({
     color: '#1F2937',
     marginBottom: 12,
     paddingHorizontal: 16,
+  },
+  seeAllText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#4F46E5',
   },
   categoriesRow: {
     paddingHorizontal: 12,

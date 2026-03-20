@@ -7,9 +7,17 @@ interface Props {
   product: Product | SearchResult;
   onPress: () => void;
   showStoresCount?: boolean;
+  showEditButton?: boolean;
+  onEdit?: () => void;
 }
 
-export const ProductCard: React.FC<Props> = ({ product, onPress, showStoresCount = false }) => {
+export const ProductCard: React.FC<Props> = ({ 
+  product, 
+  onPress, 
+  showStoresCount = false,
+  showEditButton = false,
+  onEdit,
+}) => {
   const isSearchResult = 'stores_count' in product;
   const photo = isSearchResult ? product.photo : product.photos?.[0];
   const price = isSearchResult ? product.min_price : product.price;
@@ -41,6 +49,17 @@ export const ProductCard: React.FC<Props> = ({ product, onPress, showStoresCount
             <Ionicons name="flame" size={12} color="#FFF" />
             <Text style={styles.promotionText}>Акция</Text>
           </View>
+        )}
+        {showEditButton && onEdit && (
+          <TouchableOpacity 
+            style={styles.editButton} 
+            onPress={(e) => {
+              e.stopPropagation?.();
+              onEdit();
+            }}
+          >
+            <Ionicons name="create" size={16} color="#FFF" />
+          </TouchableOpacity>
         )}
       </View>
       
@@ -141,6 +160,22 @@ const styles = StyleSheet.create({
     color: '#FFF',
     fontSize: 11,
     fontWeight: '600',
+  },
+  editButton: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+    backgroundColor: '#4F46E5',
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+    elevation: 3,
   },
   info: {
     padding: 12,
