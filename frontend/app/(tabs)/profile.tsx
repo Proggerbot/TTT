@@ -413,6 +413,12 @@ export default function ProfileScreen() {
             <Ionicons name="chevron-forward" size={20} color="#9CA3AF" />
           </TouchableOpacity>
 
+          <TouchableOpacity style={styles.menuItem} onPress={() => router.push('/profile/favorite-stores')}>
+            <Ionicons name="heart" size={24} color="#EF4444" />
+            <Text style={styles.menuText}>Избранные магазины</Text>
+            <Ionicons name="chevron-forward" size={20} color="#9CA3AF" />
+          </TouchableOpacity>
+
           <TouchableOpacity style={styles.menuItem} onPress={() => router.push('/profile/history')}>
             <Ionicons name="time" size={24} color="#6B7280" />
             <Text style={styles.menuText}>История поиска</Text>

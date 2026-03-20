@@ -269,9 +269,9 @@ export default function ProductDetailScreen() {
             )}
           </View>
 
-          {stores.map((store) => (
+          {stores.map((store, index) => (
             <TouchableOpacity
-              key={store.store_id}
+              key={`${store.store_id}_${index}`}
               style={styles.storeCard}
               onPress={() => router.push(`/store/${store.store_id}`)}
               activeOpacity={0.8}
