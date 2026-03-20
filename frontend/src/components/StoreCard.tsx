@@ -6,10 +6,19 @@ import { Store } from '../types';
 interface Props {
   store: Store;
   onPress: () => void;
+  distance?: number | null;
 }
 
-export const StoreCard: React.FC<Props> = ({ store, onPress }) => {
+const formatDistance = (km: number | null | undefined): string | null => {
+  if (km === null || km === undefined) return null;
+  if (km < 1) return `${Math.round(km * 1000)} м`;
+  if (km < 10) return `${km.toFixed(1)} км`;
+  return `${Math.round(km)} км`;
+};
+
+export const StoreCard: React.FC<Props> = ({ store, onPress, distance }) => {
   const photo = store.photos?.[0];
+  const distanceStr = formatDistance(distance);
 
   return (
     <TouchableOpacity style={styles.container} onPress={onPress} activeOpacity={0.7}>
@@ -42,6 +51,11 @@ export const StoreCard: React.FC<Props> = ({ store, onPress }) => {
           <Text style={styles.address} numberOfLines={1}>
             {store.address.street}, {store.address.city}
           </Text>
+          {distanceStr && (
+            <View style={styles.distanceBadge}>
+              <Text style={styles.distanceText}>{distanceStr}</Text>
+            </View>
+          )}
         </View>
         
         <View style={styles.tagsRow}>
@@ -134,6 +148,18 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#6B7280',
     flex: 1,
+  },
+  distanceBadge: {
+    backgroundColor: '#EEF2FF',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 8,
+    marginLeft: 4,
+  },
+  distanceText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#4F46E5',
   },
   tagsRow: {
     flexDirection: 'row',

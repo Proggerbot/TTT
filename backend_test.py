@@ -479,6 +479,197 @@ def test_google_oauth():
         print(f"❌ Google OAuth endpoint failed: {status} - {data}")
         return False
 
+def test_category_only_search():
+    """Test category-only product search (new feature)"""
+    print("\n=== Testing Category-only Product Search ===")
+    
+    if not test_category_id:
+        print("❌ No test category ID available")
+        return False
+    
+    # Test 1: Search with category_id only (no q param)
+    params = {"category_id": test_category_id}
+    success, data, status = make_request("GET", "/products/search", params=params)
+    
+    if not (success and status == 200):
+        print(f"❌ Category-only search failed: {status} - {data}")
+        return False
+    
+    if not isinstance(data, list):
+        print(f"❌ Category-only search returned invalid format: {type(data)}")
+        return False
+    
+    print(f"✅ Category-only search successful - found {len(data)} results")
+    if len(data) > 0:
+        print(f"   First result: {data[0].get('name')} ({data[0].get('stores_count')} stores)")
+    
+    # Test 2: Search with both q and category_id
+    params = {"q": "масло", "category_id": test_category_id}
+    success, data, status = make_request("GET", "/products/search", params=params)
+    
+    if not (success and status == 200):
+        print(f"❌ Text + category search failed: {status} - {data}")
+        return False
+    
+    print(f"✅ Text + category search successful - found {len(data)} results")
+    
+    # Test 3: Empty search (no q, no category) - should return empty array
+    params = {}
+    success, data, status = make_request("GET", "/products/search", params=params)
+    
+    if not (success and status == 200):
+        print(f"❌ Empty search failed: {status} - {data}")
+        return False
+    
+    if not isinstance(data, list) or len(data) != 0:
+        print(f"❌ Empty search should return empty array, got: {data}")
+        return False
+    
+    print("✅ Empty search correctly returns empty array")
+    return True
+
+def setup_geo_test_data():
+    """Setup test store with coordinates for geo testing"""
+    global test_store_id
+    print("\n=== Setting up Geo Test Data ===")
+    
+    # First ensure we have a store with coordinates
+    if not store_token:
+        print("❌ No store token for geo setup")
+        return False
+    
+    # Update store with coordinates (Moscow coordinates)
+    store_update_data = {
+        "address": {
+            "street": "ул. Тестовая, 123",
+            "city": "Москва", 
+            "district": "Центральный",
+            "lat": 55.7558,  # Moscow latitude
+            "lng": 37.6173   # Moscow longitude
+        }
+    }
+    
+    headers = {"Authorization": f"Bearer {store_token}"}
+    success, data, status = make_request("PUT", "/stores/my", store_update_data, headers)
+    
+    if success and status == 200:
+        print("✅ Store updated with coordinates")
+        return True
+    else:
+        print(f"❌ Failed to update store coordinates: {status} - {data}")
+        return False
+
+def test_nearby_stores():
+    """Test nearby stores endpoint (new feature)"""
+    print("\n=== Testing Nearby Stores Endpoint ===")
+    
+    # Test 1: Basic nearby stores query
+    params = {
+        "user_lat": 55.7558,  # Moscow coordinates  
+        "user_lng": 37.6173
+    }
+    success, data, status = make_request("GET", "/stores/nearby", params=params)
+    
+    if not (success and status == 200):
+        print(f"❌ Nearby stores failed: {status} - {data}")
+        return False
+    
+    if not isinstance(data, list):
+        print(f"❌ Nearby stores returned invalid format: {type(data)}")
+        return False
+    
+    print(f"✅ Nearby stores successful - found {len(data)} stores")
+    
+    # Verify each result has required fields
+    for i, store_result in enumerate(data):
+        required_fields = ["store", "distance", "products_count"]
+        missing_fields = [field for field in required_fields if field not in store_result]
+        
+        if missing_fields:
+            print(f"❌ Store result {i} missing fields: {missing_fields}")
+            return False
+        
+        # Check distance is ascending (sorted correctly)
+        if i > 0 and data[i-1].get("distance") is not None and store_result.get("distance") is not None:
+            if data[i-1]["distance"] > store_result["distance"]:
+                print(f"❌ Stores not sorted by distance ascending: {data[i-1]['distance']} > {store_result['distance']}")
+                return False
+    
+    if len(data) > 0:
+        first_store = data[0]
+        print(f"   First store: {first_store['store'].get('name')} - Distance: {first_store.get('distance')}km - Products: {first_store.get('products_count')}")
+    
+    # Test 2: With max_distance_km filter
+    params = {
+        "user_lat": 55.7558,
+        "user_lng": 37.6173,
+        "max_distance_km": 5  # Within 5km only
+    }
+    success, data, status = make_request("GET", "/stores/nearby", params=params)
+    
+    if not (success and status == 200):
+        print(f"❌ Nearby stores with distance filter failed: {status} - {data}")
+        return False
+    
+    # Verify all results are within max distance
+    for store_result in data:
+        distance = store_result.get("distance")
+        if distance is not None and distance > 5:
+            print(f"❌ Store found beyond max_distance_km: {distance}km > 5km")
+            return False
+    
+    print(f"✅ Nearby stores with distance filter successful - {len(data)} stores within 5km")
+    
+    return True
+
+def test_product_detail_with_distance():
+    """Test product detail with distance sorting (new feature)"""
+    print("\n=== Testing Product Detail with Distance ===")
+    
+    if not test_product_id:
+        print("❌ No test product ID available")
+        return False
+    
+    # Test with user location
+    params = {
+        "user_lat": 55.7558,  # Moscow coordinates
+        "user_lng": 37.6173
+    }
+    success, data, status = make_request("GET", f"/products/{test_product_id}", params=params)
+    
+    if not (success and status == 200):
+        print(f"❌ Product detail with location failed: {status} - {data}")
+        return False
+    
+    if not ("product" in data and "stores" in data):
+        print(f"❌ Product detail missing required fields: {data.keys()}")
+        return False
+    
+    print("✅ Product detail with location successful")
+    print(f"   Product: {data['product'].get('name')}")
+    print(f"   Available in {len(data['stores'])} stores")
+    
+    stores = data["stores"]
+    
+    # Verify stores are sorted by distance (ascending) and have distance field
+    for i, store in enumerate(stores):
+        if "distance" not in store:
+            print(f"❌ Store {i} missing distance field")
+            return False
+        
+        # Check distance sorting (ascending)
+        if i > 0 and stores[i-1].get("distance") is not None and store.get("distance") is not None:
+            if stores[i-1]["distance"] > store["distance"]:
+                print(f"❌ Stores not sorted by distance: {stores[i-1]['distance']} > {store['distance']}")
+                return False
+    
+    if len(stores) > 0:
+        first_store = stores[0]
+        print(f"   Nearest store: {first_store.get('store_name')} - Distance: {first_store.get('distance')}km - Price: {first_store.get('price')}₽")
+    
+    print("✅ Stores correctly sorted by distance with distance field included")
+    return True
+
 def run_all_tests():
     """Run all backend tests"""
     print("🚀 Starting НаМесте Backend API Tests")
@@ -500,6 +691,11 @@ def run_all_tests():
         ("Admin Store Verification", test_admin_verify_store),
         ("Favorites API", test_favorites),
         ("Google OAuth", test_google_oauth),
+        # New geo-location features
+        ("Category-only Search", test_category_only_search),
+        ("Setup Geo Test Data", setup_geo_test_data),
+        ("Nearby Stores", test_nearby_stores),
+        ("Product Detail with Distance", test_product_detail_with_distance),
     ]
     
     results = []

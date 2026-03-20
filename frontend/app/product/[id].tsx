@@ -13,9 +13,17 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import * as Location from 'expo-location';
 import { productsAPI, favoritesAPI, storesAPI, reportsAPI } from '../../src/utils/api';
 import { Product, ProductInStore } from '../../src/types';
 import { useAuthStore } from '../../src/store/authStore';
+
+const formatDistance = (km: number | null | undefined): string | null => {
+  if (km === null || km === undefined) return null;
+  if (km < 1) return `${Math.round(km * 1000)} м`;
+  if (km < 10) return `${km.toFixed(1)} км`;
+  return `${Math.round(km)} км`;
+};
 
 export default function ProductDetailScreen() {
   const router = useRouter();
@@ -26,11 +34,38 @@ export default function ProductDetailScreen() {
   const [stores, setStores] = useState<ProductInStore[]>([]);
   const [loading, setLoading] = useState(true);
   const [isFavorite, setIsFavorite] = useState(false);
+  const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(null);
+
+  const getLocation = useCallback(async () => {
+    try {
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status === 'granted') {
+        const location = await Location.getCurrentPositionAsync({});
+        return {
+          lat: location.coords.latitude,
+          lng: location.coords.longitude,
+        };
+      }
+    } catch (error) {
+      console.log('Location error:', error);
+    }
+    return null;
+  }, []);
 
   const loadProduct = useCallback(async () => {
     if (!id) return;
     try {
-      const response = await productsAPI.getById(id);
+      // Get location first
+      const loc = await getLocation();
+      if (loc) setUserLocation(loc);
+      
+      const params: any = {};
+      if (loc) {
+        params.user_lat = loc.lat;
+        params.user_lng = loc.lng;
+      }
+      
+      const response = await productsAPI.getById(id, params);
       setProduct(response.data.product);
       setStores(response.data.stores);
     } catch (error) {
@@ -39,7 +74,7 @@ export default function ProductDetailScreen() {
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, getLocation]);
 
   useEffect(() => {
     loadProduct();
@@ -78,11 +113,7 @@ export default function ProductDetailScreen() {
       ? `${address.lat},${address.lng}`
       : encodeURIComponent(`${address.street}, ${address.city}`);
     
-    // Try Yandex Maps first, then Google Maps
-    const yandexUrl = `yandexmaps://maps.yandex.ru/?pt=${address.lng},${address.lat}&z=16`;
-    const googleUrl = `https://www.google.com/maps/search/?api=1&query=${query}`;
-    
-    Linking.openURL(googleUrl);
+    Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${query}`);
   };
 
   const handleReportUnavailable = async (storeId: string) => {
@@ -220,12 +251,25 @@ export default function ProductDetailScreen() {
 
         {/* Stores List */}
         <View style={styles.storesSection}>
-          <Text style={styles.sectionTitle}>
-            Где купить ({stores.length})
-          </Text>
+          <View style={styles.storesSectionHeader}>
+            <Text style={styles.sectionTitle}>
+              Где купить ({stores.length})
+            </Text>
+            {userLocation && stores.length > 0 && (
+              <View style={styles.sortedByDistance}>
+                <Ionicons name="location" size={14} color="#4F46E5" />
+                <Text style={styles.sortedByDistanceText}>По близости</Text>
+              </View>
+            )}
+          </View>
 
           {stores.map((store) => (
-            <View key={store.store_id} style={styles.storeCard}>
+            <TouchableOpacity
+              key={store.store_id}
+              style={styles.storeCard}
+              onPress={() => router.push(`/store/${store.store_id}`)}
+              activeOpacity={0.8}
+            >
               <View style={styles.storeHeader}>
                 <View style={styles.storeInfo}>
                   <Text style={styles.storeName}>{store.store_name}</Text>
@@ -234,7 +278,15 @@ export default function ProductDetailScreen() {
                     <Text style={styles.rating}>{store.store_rating.toFixed(1)}</Text>
                   </View>
                 </View>
-                <Text style={styles.storePrice}>{store.price.toLocaleString('ru-RU')} ₽</Text>
+                <View style={styles.storePriceContainer}>
+                  <Text style={styles.storePrice}>{store.price.toLocaleString('ru-RU')} ₽</Text>
+                  {store.distance != null && (
+                    <View style={styles.distanceBadge}>
+                      <Ionicons name="location" size={12} color="#4F46E5" />
+                      <Text style={styles.distanceText}>{formatDistance(store.distance)}</Text>
+                    </View>
+                  )}
+                </View>
               </View>
 
               <View style={styles.storeAddress}>
@@ -281,7 +333,7 @@ export default function ProductDetailScreen() {
                   <Ionicons name="flag-outline" size={18} color="#6B7280" />
                 </TouchableOpacity>
               </View>
-            </View>
+            </TouchableOpacity>
           ))}
 
           {stores.length === 0 && (
@@ -426,11 +478,30 @@ const styles = StyleSheet.create({
     padding: 16,
     paddingTop: 8,
   },
+  storesSectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
   sectionTitle: {
     fontSize: 18,
     fontWeight: '700',
     color: '#1F2937',
-    marginBottom: 16,
+  },
+  sortedByDistance: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#EEF2FF',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  sortedByDistanceText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#4F46E5',
   },
   storeCard: {
     backgroundColor: '#FFF',
@@ -467,9 +538,27 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#1F2937',
   },
+  storePriceContainer: {
+    alignItems: 'flex-end',
+    gap: 4,
+  },
   storePrice: {
     fontSize: 20,
     fontWeight: '700',
+    color: '#4F46E5',
+  },
+  distanceBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#EEF2FF',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 10,
+    gap: 3,
+  },
+  distanceText: {
+    fontSize: 12,
+    fontWeight: '600',
     color: '#4F46E5',
   },
   storeAddress: {

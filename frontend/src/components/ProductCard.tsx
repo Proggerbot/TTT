@@ -9,7 +9,15 @@ interface Props {
   showStoresCount?: boolean;
   showEditButton?: boolean;
   onEdit?: () => void;
+  showDistance?: boolean;
 }
+
+const formatDistance = (km: number | null | undefined): string | null => {
+  if (km === null || km === undefined) return null;
+  if (km < 1) return `${Math.round(km * 1000)} м`;
+  if (km < 10) return `${km.toFixed(1)} км`;
+  return `${Math.round(km)} км`;
+};
 
 export const ProductCard: React.FC<Props> = ({ 
   product, 
@@ -17,12 +25,14 @@ export const ProductCard: React.FC<Props> = ({
   showStoresCount = false,
   showEditButton = false,
   onEdit,
+  showDistance = false,
 }) => {
   const isSearchResult = 'stores_count' in product;
   const photo = isSearchResult ? product.photo : product.photos?.[0];
   const price = isSearchResult ? product.min_price : product.price;
   const maxPrice = isSearchResult ? product.max_price : undefined;
   const storesCount = isSearchResult ? product.stores_count : undefined;
+  const minDistance = isSearchResult ? (product as SearchResult).min_distance : undefined;
 
   const getStatusColor = (status: string) => {
     switch (status) {
@@ -88,7 +98,14 @@ export const ProductCard: React.FC<Props> = ({
         {showStoresCount && storesCount && (
           <View style={styles.storesRow}>
             <Ionicons name="storefront-outline" size={14} color="#6B7280" />
-            <Text style={styles.storesText}>в {storesCount} магазинах рядом</Text>
+            <Text style={styles.storesText}>в {storesCount} магазинах</Text>
+          </View>
+        )}
+
+        {showDistance && minDistance != null && (
+          <View style={styles.distanceRow}>
+            <Ionicons name="location" size={14} color="#4F46E5" />
+            <Text style={styles.distanceText}>{formatDistance(minDistance)}</Text>
           </View>
         )}
         
@@ -221,6 +238,17 @@ const styles = StyleSheet.create({
   storesText: {
     fontSize: 12,
     color: '#6B7280',
+  },
+  distanceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 4,
+    gap: 4,
+  },
+  distanceText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#4F46E5',
   },
   statusRow: {
     flexDirection: 'row',

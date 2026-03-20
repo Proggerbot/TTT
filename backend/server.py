@@ -237,6 +237,7 @@ class SearchResult(BaseModel):
     stores_count: int
     photo: Optional[str] = None
     brand: Optional[str] = None
+    min_distance: Optional[float] = None  # Distance in km to nearest store
 
 class ProductInStore(BaseModel):
     store_id: str
@@ -875,9 +876,24 @@ def is_store_open_now(working_hours: Optional[dict]) -> bool:
     
     return True  # Default to open if can't parse
 
+def calculate_distance_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    """Calculate distance between two points using Haversine formula (more accurate)"""
+    import math
+    R = 6371  # Earth's radius in km
+    
+    lat1_rad = math.radians(lat1)
+    lat2_rad = math.radians(lat2)
+    dlat = math.radians(lat2 - lat1)
+    dlng = math.radians(lng2 - lng1)
+    
+    a = math.sin(dlat / 2) ** 2 + math.cos(lat1_rad) * math.cos(lat2_rad) * math.sin(dlng / 2) ** 2
+    c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+    
+    return R * c
+
 @api_router.get("/products/search")
 async def search_products(
-    q: str,
+    q: Optional[str] = None,
     category_id: Optional[str] = None,
     min_price: Optional[float] = None,
     max_price: Optional[float] = None,
@@ -893,10 +909,16 @@ async def search_products(
     offset: int = 0,
     request: Request = None
 ):
-    """Search products and group by product name with advanced filters"""
-    # Save search to history if user is logged in
+    """Search products and group by product name with advanced filters.
+    q is optional when category_id is provided - allows browsing by category."""
+    
+    # Need either search query or category
+    if not q and not category_id:
+        return []
+    
+    # Save search to history if user is logged in and has query
     user = await get_current_user(request)
-    if user:
+    if user and q:
         await db.search_history.insert_one({
             "history_id": f"hist_{uuid.uuid4().hex[:12]}",
             "user_id": user["user_id"],
@@ -905,13 +927,15 @@ async def search_products(
         })
     
     # Build product query
-    query = {
-        "$or": [
+    query = {}
+    
+    # Text search only if q is provided and non-empty
+    if q and q.strip():
+        query["$or"] = [
             {"name": {"$regex": q, "$options": "i"}},
             {"description": {"$regex": q, "$options": "i"}},
             {"brand": {"$regex": q, "$options": "i"}}
         ]
-    }
     
     if category_id:
         query["category_id"] = category_id
@@ -942,6 +966,8 @@ async def search_products(
     # Get filtered stores
     stores = await db.stores.find(store_query, {"_id": 0}).to_list(500)
     
+    has_user_location = user_lat is not None and user_lng is not None
+    
     # Additional filters that need Python processing
     filtered_stores = []
     for store in stores:
@@ -949,34 +975,30 @@ async def search_products(
         if is_open_now and not is_store_open_now(store.get("working_hours")):
             continue
         
-        # Filter by radius (if user location provided)
-        if radius and user_lat is not None and user_lng is not None:
+        # Always calculate distance when user location is available
+        if has_user_location:
             store_lat = store.get("address", {}).get("lat")
             store_lng = store.get("address", {}).get("lng")
             
             if store_lat and store_lng:
-                # Calculate distance (simple approximation)
-                import math
-                lat_diff = abs(user_lat - store_lat)
-                lng_diff = abs(user_lng - store_lng)
-                # Approximate distance in km (1 degree ≈ 111 km)
-                distance_km = math.sqrt((lat_diff * 111) ** 2 + (lng_diff * 111 * math.cos(math.radians(user_lat))) ** 2)
-                store["_distance"] = distance_km
-                
-                # Apply radius filter
+                distance_km = calculate_distance_km(user_lat, user_lng, store_lat, store_lng)
+                store["_distance"] = round(distance_km, 2)
+            else:
+                store["_distance"] = 999  # No location data for this store
+            
+            # Apply radius filter if set
+            if radius:
                 radius_km = {
                     "500m": 0.5,
                     "1km": 1.0,
                     "3km": 3.0,
-                    "city": 50.0  # 50km for "whole city"
+                    "city": 50.0
                 }.get(radius, 50.0)
                 
-                if distance_km > radius_km:
+                if store["_distance"] > radius_km:
                     continue
-            else:
-                store["_distance"] = 999  # No location data
         else:
-            store["_distance"] = 0
+            store["_distance"] = None  # No user location
         
         filtered_stores.append(store)
     
@@ -992,6 +1014,8 @@ async def search_products(
         normalized_name = product["name"].lower().strip()
         store = store_map.get(product["store_id"], {})
         
+        store_distance = store.get("_distance")
+        
         if normalized_name not in grouped:
             grouped[normalized_name] = {
                 "name": product["name"],
@@ -1003,7 +1027,7 @@ async def search_products(
                 "stores": [],
                 "min_price": product["price"],
                 "max_price": product["price"],
-                "min_distance": store.get("_distance", 999),
+                "min_distance": store_distance if store_distance is not None else 999,
                 "max_rating": store.get("rating", 0)
             }
         
@@ -1011,12 +1035,14 @@ async def search_products(
         grouped[normalized_name]["stores"].append(store)
         grouped[normalized_name]["min_price"] = min(grouped[normalized_name]["min_price"], product["price"])
         grouped[normalized_name]["max_price"] = max(grouped[normalized_name]["max_price"], product["price"])
-        grouped[normalized_name]["min_distance"] = min(grouped[normalized_name]["min_distance"], store.get("_distance", 999))
+        if store_distance is not None:
+            grouped[normalized_name]["min_distance"] = min(grouped[normalized_name]["min_distance"], store_distance)
         grouped[normalized_name]["max_rating"] = max(grouped[normalized_name]["max_rating"], store.get("rating", 0))
     
     # Convert to list
     results = []
     for name, data in grouped.items():
+        min_dist = data["min_distance"]
         results.append({
             "product_id": data["products"][0]["product_id"],
             "name": data["name"],
@@ -1027,7 +1053,7 @@ async def search_products(
             "stores_count": len(set(p["store_id"] for p in data["products"])),
             "photo": data.get("photo"),
             "brand": data.get("brand"),
-            "min_distance": data["min_distance"],
+            "min_distance": min_dist if min_dist != 999 else None,
             "max_rating": data["max_rating"]
         })
     
@@ -1037,7 +1063,7 @@ async def search_products(
     elif sort_by == "price_desc":
         results.sort(key=lambda x: x["min_price"], reverse=True)
     elif sort_by == "distance":
-        results.sort(key=lambda x: x["min_distance"])
+        results.sort(key=lambda x: x["min_distance"] if x["min_distance"] is not None else 999)
     elif sort_by == "popularity":
         results.sort(key=lambda x: x["stores_count"], reverse=True)
     elif sort_by == "rating":
@@ -1055,7 +1081,8 @@ async def search_products(
             max_price=r["max_price"],
             stores_count=r["stores_count"],
             photo=r.get("photo"),
-            brand=r.get("brand")
+            brand=r.get("brand"),
+            min_distance=r.get("min_distance")
         ))
     
     return final_results
@@ -1089,8 +1116,12 @@ async def get_recent_products(limit: int = 20):
     return [Product(**p) for p in products]
 
 @api_router.get("/products/{product_id}")
-async def get_product(product_id: str):
-    """Get product details with all stores that have it"""
+async def get_product(
+    product_id: str,
+    user_lat: Optional[float] = None,
+    user_lng: Optional[float] = None
+):
+    """Get product details with all stores that have it, sorted by distance if location provided"""
     product = await db.products.find_one({"product_id": product_id}, {"_id": 0})
     if not product:
         raise HTTPException(status_code=404, detail="Product not found")
@@ -1102,13 +1133,17 @@ async def get_product(product_id: str):
     )
     
     # Find same product in other stores (by name)
+    import re
+    escaped_name = re.escape(product['name'])
     similar_products = await db.products.find(
         {
-            "name": {"$regex": f"^{product['name']}$", "$options": "i"},
+            "name": {"$regex": f"^{escaped_name}$", "$options": "i"},
             "status": {"$in": [ProductStatus.IN_STOCK, ProductStatus.LOW_STOCK, ProductStatus.ON_ORDER]}
         },
         {"_id": 0}
     ).to_list(50)
+    
+    has_user_location = user_lat is not None and user_lng is not None
     
     # Get store info for each product
     stores_with_product = []
@@ -1118,6 +1153,13 @@ async def get_product(product_id: str):
             {"_id": 0}
         )
         if store:
+            distance = None
+            if has_user_location:
+                store_lat = store.get("address", {}).get("lat")
+                store_lng = store.get("address", {}).get("lng")
+                if store_lat and store_lng:
+                    distance = round(calculate_distance_km(user_lat, user_lng, store_lat, store_lng), 2)
+            
             stores_with_product.append(ProductInStore(
                 store_id=store["store_id"],
                 store_name=store["name"],
@@ -1127,9 +1169,14 @@ async def get_product(product_id: str):
                 price=p["price"],
                 status=p["status"],
                 quantity_text=p.get("quantity_text"),
+                distance=distance,
                 updated_at=p.get("updated_at"),
                 has_delivery=store.get("has_delivery", False)
             ))
+    
+    # Sort stores by distance (ascending) if user location provided
+    if has_user_location:
+        stores_with_product.sort(key=lambda s: s.distance if s.distance is not None else 999)
     
     # Get store name for main product
     store = await db.stores.find_one({"store_id": product["store_id"]}, {"_id": 0, "name": 1})
@@ -1263,6 +1310,56 @@ async def get_my_store(request: Request):
     store = await require_store(request)
     return Store(**store)
 
+
+@api_router.get("/stores/nearby")
+async def get_nearby_stores_route(
+    user_lat: float,
+    user_lng: float,
+    limit: int = Query(default=20, le=50),
+    category: Optional[str] = None,
+    has_delivery: Optional[bool] = None,
+    max_distance_km: Optional[float] = None,
+):
+    """Get stores sorted by distance from user location (ascending)"""
+    query = {"status": StoreStatus.VERIFIED}
+    
+    if category:
+        query["categories"] = category
+    if has_delivery:
+        query["has_delivery"] = True
+    
+    stores = await db.stores.find(query, {"_id": 0}).to_list(500)
+    
+    stores_with_distance = []
+    for store in stores:
+        store_lat = store.get("address", {}).get("lat")
+        store_lng = store.get("address", {}).get("lng")
+        
+        if store_lat and store_lng:
+            distance = round(calculate_distance_km(user_lat, user_lng, store_lat, store_lng), 2)
+        else:
+            distance = None
+        
+        if max_distance_km and distance is not None and distance > max_distance_km:
+            continue
+        
+        store["distance"] = distance
+        stores_with_distance.append(store)
+    
+    stores_with_distance.sort(key=lambda s: s.get("distance") if s.get("distance") is not None else 9999)
+    stores_with_distance = stores_with_distance[:limit]
+    
+    result = []
+    for store in stores_with_distance:
+        products_count = await db.products.count_documents({"store_id": store["store_id"]})
+        result.append({
+            "store": Store(**{k: v for k, v in store.items() if k not in ("_id", "distance")}),
+            "distance": store.get("distance"),
+            "products_count": products_count,
+        })
+    
+    return result
+
 @api_router.get("/stores/{store_id}")
 async def get_store(store_id: str):
     """Get store details"""
@@ -1339,6 +1436,7 @@ async def record_store_call(store_id: str):
     """Record a call to store (when user clicks phone number)"""
     await db.stores.update_one({"store_id": store_id}, {"$inc": {"calls_count": 1}})
     return {"message": "Call recorded"}
+
 
 # ==================== FAVORITES ====================
 

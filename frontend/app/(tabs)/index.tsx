@@ -15,9 +15,10 @@ import { useRouter } from 'expo-router';
 import * as Location from 'expo-location';
 import { SearchBar } from '../../src/components/SearchBar';
 import { ProductCard } from '../../src/components/ProductCard';
+import { StoreCard } from '../../src/components/StoreCard';
 import { CategoryIcon } from '../../src/components/CategoryIcon';
 import { categoriesAPI, productsAPI, storesAPI } from '../../src/utils/api';
-import { Category, Product, Store } from '../../src/types';
+import { Category, Product, Store, NearbyStore } from '../../src/types';
 import { useAuthStore } from '../../src/store/authStore';
 
 export default function HomeScreen() {
@@ -25,7 +26,7 @@ export default function HomeScreen() {
   const { user, isAuthenticated } = useAuthStore();
   const [categories, setCategories] = useState<Category[]>([]);
   const [recentProducts, setRecentProducts] = useState<Product[]>([]);
-  const [nearbyStores, setNearbyStores] = useState<Store[]>([]);
+  const [nearbyStoresData, setNearbyStoresData] = useState<NearbyStore[]>([]);
   const [trending, setTrending] = useState<{ query: string; count: number }[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -76,6 +77,18 @@ export default function HomeScreen() {
         else if (address.subregion) parts.push(address.subregion);
         if (address.city) parts.push(address.city);
         setLocationName(parts.join(', ') || address.city || 'Местоположение определено');
+      }
+
+      // Fetch nearby stores once location is available
+      try {
+        const nearbyRes = await storesAPI.getNearby({
+          user_lat: location.coords.latitude,
+          user_lng: location.coords.longitude,
+          limit: 10,
+        });
+        setNearbyStoresData(nearbyRes.data);
+      } catch (err) {
+        console.log('Error loading nearby stores:', err);
       }
     } catch (error) {
       console.log('Location error:', error);
@@ -230,6 +243,34 @@ export default function HomeScreen() {
                     onPress={() => handleProductPress(item)}
                     showEditButton={isStoreOwner && item.store_id === user?.user_id}
                     onEdit={() => router.push({ pathname: '/store-panel/edit-product', params: { id: item.product_id } })}
+                  />
+                </View>
+              )}
+            />
+          </View>
+        )}
+
+        {/* Nearby Stores */}
+        {nearbyStoresData.length > 0 && (
+          <View style={styles.section}>
+            <View style={styles.sectionHeader}>
+              <View style={styles.sectionTitleRow}>
+                <Ionicons name="location" size={18} color="#4F46E5" />
+                <Text style={styles.sectionTitle}>Магазины рядом</Text>
+              </View>
+            </View>
+            <FlatList
+              data={nearbyStoresData}
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              keyExtractor={(item) => item.store.store_id}
+              contentContainerStyle={styles.productsRow}
+              renderItem={({ item }) => (
+                <View style={styles.nearbyStoreCard}>
+                  <StoreCard
+                    store={item.store}
+                    onPress={() => router.push(`/store/${item.store.store_id}`)}
+                    distance={item.distance}
                   />
                 </View>
               )}
@@ -395,6 +436,15 @@ const styles = StyleSheet.create({
   productCardContainer: {
     width: 180,
     marginHorizontal: 4,
+  },
+  nearbyStoreCard: {
+    width: 260,
+    marginHorizontal: 4,
+  },
+  sectionTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   emptyState: {
     alignItems: 'center',

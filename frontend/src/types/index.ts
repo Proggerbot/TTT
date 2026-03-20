@@ -104,6 +104,13 @@ export interface SearchResult {
   stores_count: number;
   photo?: string;
   brand?: string;
+  min_distance?: number | null; // Distance in km to nearest store
+}
+
+export interface NearbyStore {
+  store: Store;
+  distance: number | null;
+  products_count: number;
 }
 
 export interface ProductInStore {

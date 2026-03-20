@@ -156,7 +156,7 @@ backend:
         agent: "main"
         comment: "Tested - products created successfully with all fields"
 
-  - task: "Product Search"
+  - task: "Product Search with Category-only browsing"
     implemented: true
     working: true
     file: "/app/backend/server.py"
@@ -167,6 +167,12 @@ backend:
       - working: true
         agent: "main"
         comment: "Search returns grouped results with stores count"
+      - working: "NA"
+        agent: "main"
+        comment: "Updated: q param now optional when category_id provided. Supports browsing by category without text query."
+      - working: true
+        agent: "testing"
+        comment: "Tested successfully: 1) Category-only search works correctly without q param, 2) Combined text+category search works, 3) Empty search returns empty array as expected. All 3 scenarios working properly."
 
   - task: "Categories API"
     implemented: true
@@ -194,6 +200,36 @@ backend:
       - working: true
         agent: "testing"
         comment: "Tested successfully - add favorite, get favorites, remove favorite all working correctly. Returns proper JSON structure with products and stores arrays."
+
+  - task: "Nearby Stores API endpoint"
+    implemented: true
+    working: true
+    file: "/app/backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "New endpoint GET /api/stores/nearby?user_lat=X&user_lng=Y. Returns stores sorted by distance ascending. Uses Haversine formula."
+      - working: true
+        agent: "testing"
+        comment: "Tested successfully: 1) Basic nearby stores query works and returns stores sorted by distance (ascending), 2) Each result has required fields (store, distance, products_count), 3) max_distance_km filter works correctly, 4) Proper error handling for missing/invalid coordinates (422 status). All geo-distance calculations working correctly."
+
+  - task: "Product detail with distance (stores sorted by proximity)"
+    implemented: true
+    working: true
+    file: "/app/backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "GET /api/products/{id}?user_lat=X&user_lng=Y now returns stores sorted by distance and includes distance field in each store"
+      - working: true
+        agent: "testing"
+        comment: "Tested successfully: Product detail endpoint with user location parameters correctly returns stores sorted by distance (ascending). Each store includes distance field with accurate Haversine calculations. Stores are properly sorted from nearest to farthest."
 
   - task: "Admin Moderation"
     implemented: true
@@ -275,14 +311,13 @@ metadata:
   run_ui: false
 
 test_plan:
-  current_focus:
-    - "Product Search"
-    - "Store Registration & Management"
-    - "User Registration & Login (JWT)"
+  current_focus: []
   stuck_tasks: []
   test_all: false
   test_priority: "high_first"
 
 agent_communication:
   - agent: "main"
-    message: "MVP implemented with full backend API and frontend UI. All core features working: search, categories, auth, store registration. Need to test product detail page and authenticated flows."
+    message: "Implemented 2 new features: (1) Category-only product search - q param now optional when category_id provided, (2) Nearby stores by geolocation - new /api/stores/nearby endpoint and updated /api/products/{id} to accept user_lat/user_lng and return stores sorted by distance. Please test: 1) GET /api/products/search?category_id=<any_category_id> (without q param), 2) GET /api/stores/nearby?user_lat=55.7558&user_lng=37.6173, 3) GET /api/products/<product_id>?user_lat=55.7558&user_lng=37.6173. Need to first create a store with location and products."
+  - agent: "testing"
+    message: "✅ ALL 3 NEW GEO FEATURES TESTED SUCCESSFULLY: 1) Category-only product search - works perfectly with/without text query, empty search returns [], 2) Nearby stores endpoint - correct distance sorting, proper error handling, max_distance filter works, 3) Product detail with distance - stores sorted by proximity with accurate Haversine calculations. All backend APIs functioning correctly with comprehensive test coverage including edge cases."

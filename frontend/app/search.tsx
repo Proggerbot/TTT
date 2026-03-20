@@ -30,6 +30,7 @@ export default function SearchScreen() {
   const [showFilters, setShowFilters] = useState(false);
   const [categories, setCategories] = useState<Category[]>([]);
   const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(null);
+  const [hasSearched, setHasSearched] = useState(false);
   
   // Filters
   const [sortBy, setSortBy] = useState('price');
@@ -38,8 +39,6 @@ export default function SearchScreen() {
   const [isOpenNow, setIsOpenNow] = useState(false);
   const [acceptsCard, setAcceptsCard] = useState(false);
   const [acceptsCash, setAcceptsCash] = useState(false);
-  const [minPrice, setMinPrice] = useState<number | undefined>();
-  const [maxPrice, setMaxPrice] = useState<number | undefined>();
   
   // Active filters count
   const activeFiltersCount = [
@@ -54,10 +53,32 @@ export default function SearchScreen() {
   useEffect(() => {
     loadCategories();
     requestLocationPermission();
-    if (params.q || params.category_id) {
-      handleSearch(params.q || '', params.category_id);
-    }
   }, []);
+
+  // Initial search when params are available and location is determined
+  useEffect(() => {
+    if (!hasSearched && (params.q || params.category_id)) {
+      // If we have a category but no query, default sort by distance when location is available
+      if (params.category_id && !params.q && userLocation) {
+        setSortBy('distance');
+      }
+      handleSearch(params.q || '', params.category_id);
+      setHasSearched(true);
+    }
+  }, [userLocation, hasSearched]);
+
+  // Fallback: if location takes too long, search anyway after 2s
+  useEffect(() => {
+    if (!hasSearched && (params.q || params.category_id)) {
+      const timeout = setTimeout(() => {
+        if (!hasSearched) {
+          handleSearch(params.q || '', params.category_id);
+          setHasSearched(true);
+        }
+      }, 2000);
+      return () => clearTimeout(timeout);
+    }
+  }, [hasSearched]);
 
   const requestLocationPermission = async () => {
     try {
@@ -84,15 +105,15 @@ export default function SearchScreen() {
   };
 
   const handleSearch = useCallback(async (searchQuery: string, catId?: string) => {
-    if (!searchQuery.trim() && !catId) return;
+    const effectiveCatId = catId || categoryId;
+    
+    // Need either search query or category
+    if (!searchQuery.trim() && !effectiveCatId) return;
     
     setLoading(true);
     try {
       const searchParams: any = {
-        q: searchQuery || categoryName || 'товар',
-        category_id: catId || categoryId || undefined,
-        min_price: minPrice,
-        max_price: maxPrice,
+        category_id: effectiveCatId || undefined,
         has_delivery: hasDelivery || undefined,
         is_open_now: isOpenNow || undefined,
         accepts_card: acceptsCard || undefined,
@@ -101,8 +122,13 @@ export default function SearchScreen() {
         sort_by: sortBy,
       };
       
-      // Add user location if available and radius is set
-      if (userLocation && radius) {
+      // Only pass q if there's actual text query
+      if (searchQuery.trim()) {
+        searchParams.q = searchQuery;
+      }
+      
+      // Always send user location if available
+      if (userLocation) {
         searchParams.user_lat = userLocation.lat;
         searchParams.user_lng = userLocation.lng;
       }
@@ -114,7 +140,7 @@ export default function SearchScreen() {
     } finally {
       setLoading(false);
     }
-  }, [categoryId, categoryName, sortBy, minPrice, maxPrice, hasDelivery, isOpenNow, acceptsCard, acceptsCash, radius, userLocation]);
+  }, [categoryId, sortBy, hasDelivery, isOpenNow, acceptsCard, acceptsCash, radius, userLocation]);
 
   const handleSubmit = (text: string) => {
     setQuery(text);
@@ -131,6 +157,8 @@ export default function SearchScreen() {
     setCategoryName('');
     if (query) {
       handleSearch(query, undefined);
+    } else {
+      setResults([]);
     }
   };
 
@@ -160,6 +188,7 @@ export default function SearchScreen() {
         product={item}
         onPress={() => handleProductPress(item)}
         showStoresCount={true}
+        showDistance={!!userLocation}
       />
     </View>
   );
@@ -178,6 +207,14 @@ export default function SearchScreen() {
     { value: '3km', label: '3 км' },
     { value: 'city', label: 'Весь город' },
   ];
+
+  // Title for results based on context
+  const getResultsTitle = () => {
+    if (categoryName && !query) {
+      return `${categoryName}: ${results.length} товаров`;
+    }
+    return `Найдено: ${results.length} товаров`;
+  };
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
@@ -272,10 +309,19 @@ export default function SearchScreen() {
         </ScrollView>
       )}
 
+      {/* Sort indicator when sorting by distance */}
+      {sortBy === 'distance' && userLocation && results.length > 0 && (
+        <View style={styles.sortIndicator}>
+          <Ionicons name="location" size={14} color="#4F46E5" />
+          <Text style={styles.sortIndicatorText}>Отсортировано по расстоянию</Text>
+        </View>
+      )}
+
       {/* Results */}
       {loading ? (
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color="#4F46E5" />
+          <Text style={styles.loadingText}>Поиск товаров...</Text>
         </View>
       ) : results.length > 0 ? (
         <FlatList
@@ -288,16 +334,18 @@ export default function SearchScreen() {
           showsVerticalScrollIndicator={false}
           ListHeaderComponent={
             <Text style={styles.resultsCount}>
-              Найдено: {results.length} товаров
+              {getResultsTitle()}
             </Text>
           }
         />
-      ) : query || categoryId ? (
+      ) : (hasSearched || query || categoryId) ? (
         <View style={styles.emptyState}>
           <Ionicons name="search-outline" size={64} color="#D1D5DB" />
           <Text style={styles.emptyTitle}>Ничего не найдено</Text>
           <Text style={styles.emptyText}>
-            Попробуйте изменить запрос или фильтры
+            {categoryName 
+              ? `В категории «${categoryName}» пока нет товаров`
+              : 'Попробуйте изменить запрос или фильтры'}
           </Text>
         </View>
       ) : (
@@ -330,19 +378,34 @@ export default function SearchScreen() {
                 {sortOptions.map((option) => (
                   <TouchableOpacity
                     key={option.value}
-                    style={[styles.sortOption, sortBy === option.value && styles.sortOptionActive]}
-                    onPress={() => setSortBy(option.value)}
+                    style={[
+                      styles.sortOption, 
+                      sortBy === option.value && styles.sortOptionActive,
+                      option.value === 'distance' && !userLocation && styles.sortOptionDisabled,
+                    ]}
+                    onPress={() => {
+                      if (option.value === 'distance' && !userLocation) return;
+                      setSortBy(option.value);
+                    }}
+                    disabled={option.value === 'distance' && !userLocation}
                   >
                     <Ionicons 
                       name={option.icon as any} 
                       size={18} 
-                      color={sortBy === option.value ? '#4F46E5' : '#6B7280'} 
+                      color={sortBy === option.value ? '#4F46E5' : option.value === 'distance' && !userLocation ? '#D1D5DB' : '#6B7280'} 
                     />
-                    <Text style={[styles.sortOptionText, sortBy === option.value && styles.sortOptionTextActive]}>
+                    <Text style={[
+                      styles.sortOptionText, 
+                      sortBy === option.value && styles.sortOptionTextActive,
+                      option.value === 'distance' && !userLocation && styles.sortOptionTextDisabled,
+                    ]}>
                       {option.label}
                     </Text>
                     {sortBy === option.value && (
                       <Ionicons name="checkmark-circle" size={20} color="#4F46E5" />
+                    )}
+                    {option.value === 'distance' && !userLocation && (
+                      <Text style={styles.sortOptionHint}>Нет геолокации</Text>
                     )}
                   </TouchableOpacity>
                 ))}
@@ -560,10 +623,27 @@ const styles = StyleSheet.create({
     color: '#EF4444',
     fontWeight: '600',
   },
+  sortIndicator: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingBottom: 8,
+    gap: 6,
+  },
+  sortIndicatorText: {
+    fontSize: 12,
+    color: '#4F46E5',
+    fontWeight: '500',
+  },
   loadingContainer: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 12,
+  },
+  loadingText: {
+    fontSize: 14,
+    color: '#6B7280',
   },
   listContent: {
     padding: 12,
@@ -647,6 +727,9 @@ const styles = StyleSheet.create({
   sortOptionActive: {
     backgroundColor: '#EEF2FF',
   },
+  sortOptionDisabled: {
+    opacity: 0.5,
+  },
   sortOptionText: {
     flex: 1,
     fontSize: 15,
@@ -655,6 +738,14 @@ const styles = StyleSheet.create({
   sortOptionTextActive: {
     color: '#4F46E5',
     fontWeight: '600',
+  },
+  sortOptionTextDisabled: {
+    color: '#D1D5DB',
+  },
+  sortOptionHint: {
+    fontSize: 11,
+    color: '#F59E0B',
+    fontStyle: 'italic',
   },
   radiusOptions: {
     flexDirection: 'row',

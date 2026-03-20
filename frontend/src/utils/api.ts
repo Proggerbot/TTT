@@ -61,7 +61,8 @@ export const productsAPI = {
   search: (params: any) => api.get('/products/search', { params }),
   getTrending: () => api.get('/products/trending'),
   getRecent: (limit?: number) => api.get('/products/recent', { params: { limit } }),
-  getById: (id: string) => api.get(`/products/${id}`),
+  getById: (id: string, params?: { user_lat?: number; user_lng?: number }) => 
+    api.get(`/products/${id}`, { params }),
   create: (data: any) => api.post('/products', data),
   update: (id: string, data: any) => api.put(`/products/${id}`, data),
   delete: (id: string) => api.delete(`/products/${id}`),
@@ -78,6 +79,8 @@ export const storesAPI = {
   updateMy: (data: any) => api.put('/stores/my', data),
   getProducts: (id: string, params?: any) => api.get(`/stores/${id}/products`, { params }),
   recordCall: (id: string) => api.post(`/stores/${id}/call`),
+  getNearby: (params: { user_lat: number; user_lng: number; limit?: number; max_distance_km?: number; category?: string }) =>
+    api.get('/stores/nearby', { params }),
 };
 
 // Favorites API
