@@ -10,7 +10,7 @@ import sys
 from typing import Dict, List, Optional
 
 # Backend URL from frontend/.env
-BACKEND_URL = "https://spot-finder-188.preview.emergentagent.com/api"
+BACKEND_URL = "https://geo-store-finder.preview.emergentagent.com/api"
 
 def print_result(test_name: str, success: bool, message: str = ""):
     """Print test result with status"""

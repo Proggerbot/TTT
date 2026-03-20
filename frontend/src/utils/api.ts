@@ -140,6 +140,7 @@ export const reportsAPI = {
 
 // Admin API
 export const adminAPI = {
+  getDashboard: () => api.get('/admin/dashboard'),
   getPendingStores: () => api.get('/admin/stores/pending'),
   verifyStore: (id: string) => api.put(`/admin/stores/${id}/verify`),
   blockStore: (id: string) => api.put(`/admin/stores/${id}/block`),

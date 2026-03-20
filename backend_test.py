@@ -6,7 +6,7 @@ import time
 import sys
 
 # Backend URL
-BASE_URL = "https://spot-finder-188.preview.emergentagent.com/api"
+BASE_URL = "https://geo-store-finder.preview.emergentagent.com/api"
 
 class Colors:
     GREEN = '\033[92m'

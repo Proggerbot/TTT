@@ -25,8 +25,9 @@ export default function FavoriteStoresScreen() {
   const loadData = useCallback(async () => {
     try {
       const res = await favoritesAPI.getAll();
-      // Filter only store favorites
-      const storeFavs = (res.data || []).filter((f: any) => f.item_type === 'store' && f.item);
+      // Handle both array and object response formats
+      const data = Array.isArray(res.data) ? res.data : [];
+      const storeFavs = data.filter((f: any) => f.item_type === 'store' && f.item);
       setStores(storeFavs);
     } catch (e) {
       console.error('Error:', e);

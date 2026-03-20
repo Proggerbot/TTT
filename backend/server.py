@@ -2039,6 +2039,146 @@ async def get_store_stats(request: Request):
 
 # ==================== ADMIN ENDPOINTS ====================
 
+
+@api_router.get("/admin/dashboard")
+async def get_admin_dashboard(request: Request):
+    """Admin dashboard — all key metrics in one request"""
+    await require_admin(request)
+    
+    now = datetime.now(timezone.utc)
+    today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    yesterday = now - timedelta(days=1)
+    
+    # ---- Store metrics ----
+    total_stores = await db.stores.count_documents({})
+    verified_stores = await db.stores.count_documents({"status": StoreStatus.VERIFIED})
+    pending_stores = await db.stores.count_documents({"status": StoreStatus.PENDING})
+    blocked_stores = await db.stores.count_documents({"status": StoreStatus.BLOCKED})
+    
+    # ---- User metrics ----
+    total_users = await db.users.count_documents({})
+    # Active in last 24h (users who logged in or searched)
+    active_24h = await db.search_history.distinct("user_id", {
+        "created_at": {"$gte": yesterday}
+    })
+    active_users_24h = len(active_24h)
+    
+    # ---- Product metrics ----
+    total_products = await db.products.count_documents({})
+    
+    # ---- Search metrics ----
+    searches_today = await db.search_history.count_documents({
+        "created_at": {"$gte": today_start}
+    })
+    
+    # ---- Charts: Store registrations by day (last 7 days) ----
+    store_reg_by_day = []
+    for i in range(6, -1, -1):
+        day_start = (now - timedelta(days=i)).replace(hour=0, minute=0, second=0, microsecond=0)
+        day_end = day_start + timedelta(days=1)
+        count = await db.stores.count_documents({
+            "created_at": {"$gte": day_start, "$lt": day_end}
+        })
+        store_reg_by_day.append({
+            "date": day_start.strftime("%d.%m"),
+            "day": day_start.strftime("%a"),
+            "count": count
+        })
+    
+    # ---- Charts: Search queries by day (last 7 days) ----
+    search_by_day = []
+    for i in range(6, -1, -1):
+        day_start = (now - timedelta(days=i)).replace(hour=0, minute=0, second=0, microsecond=0)
+        day_end = day_start + timedelta(days=1)
+        count = await db.search_history.count_documents({
+            "created_at": {"$gte": day_start, "$lt": day_end}
+        })
+        search_by_day.append({
+            "date": day_start.strftime("%d.%m"),
+            "day": day_start.strftime("%a"),
+            "count": count
+        })
+    
+    # ---- Last 10 registered stores ----
+    recent_stores_raw = await db.stores.find(
+        {}, {"_id": 0, "store_id": 1, "name": 1, "status": 1, "created_at": 1, "address.city": 1, "owner_id": 1}
+    ).sort("created_at", -1).limit(10).to_list(10)
+    
+    recent_stores = []
+    for s in recent_stores_raw:
+        recent_stores.append({
+            "store_id": s["store_id"],
+            "name": s["name"],
+            "status": s.get("status", "pending"),
+            "city": s.get("address", {}).get("city", ""),
+            "created_at": s.get("created_at", now).isoformat() if s.get("created_at") else None,
+        })
+    
+    # ---- Last 10 reports/complaints ----
+    recent_reports_raw = await db.price_reports.find(
+        {}, {"_id": 0}
+    ).sort("created_at", -1).limit(10).to_list(10)
+    
+    recent_reports = []
+    for r in recent_reports_raw:
+        # Get product name
+        product = await db.products.find_one({"product_id": r.get("product_id")}, {"_id": 0, "name": 1})
+        store = await db.stores.find_one({"store_id": r.get("store_id")}, {"_id": 0, "name": 1})
+        recent_reports.append({
+            "report_id": r.get("report_id", ""),
+            "product_name": product["name"] if product else "Неизвестный товар",
+            "store_name": store["name"] if store else "Неизвестный магазин",
+            "is_available": r.get("is_available", True),
+            "reporter_id": r.get("reporter_id", ""),
+            "created_at": r.get("created_at", now).isoformat() if r.get("created_at") else None,
+        })
+    
+    # ---- Last 10 reviews (for "check new reviews") ----
+    recent_reviews_raw = await db.reviews.find(
+        {}, {"_id": 0}
+    ).sort("created_at", -1).limit(10).to_list(10)
+    
+    recent_reviews = []
+    for rv in recent_reviews_raw:
+        store = await db.stores.find_one({"store_id": rv.get("store_id")}, {"_id": 0, "name": 1})
+        recent_reviews.append({
+            "review_id": rv.get("review_id", ""),
+            "store_name": store["name"] if store else "Неизвестный",
+            "rating": rv.get("rating", 0),
+            "comment": rv.get("comment", ""),
+            "user_name": rv.get("user_name", ""),
+            "created_at": rv.get("created_at", now).isoformat() if rv.get("created_at") else None,
+        })
+    
+    return {
+        "metrics": {
+            "stores": {
+                "total": total_stores,
+                "verified": verified_stores,
+                "pending": pending_stores,
+                "blocked": blocked_stores,
+            },
+            "users": {
+                "total": total_users,
+                "active_24h": active_users_24h,
+            },
+            "products": {
+                "total": total_products,
+            },
+            "searches": {
+                "today": searches_today,
+            },
+        },
+        "charts": {
+            "store_registrations": store_reg_by_day,
+            "search_queries": search_by_day,
+        },
+        "recent_stores": recent_stores,
+        "recent_reports": recent_reports,
+        "recent_reviews": recent_reviews,
+    }
+
+
 @api_router.get("/admin/stores/pending", response_model=List[Store])
 async def get_pending_stores(request: Request):
     """Get pending stores for verification (admin only)"""
