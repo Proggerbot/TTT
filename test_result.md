@@ -117,6 +117,18 @@ backend:
         agent: "main"
         comment: "Tested with curl - register and login work, tokens generated"
 
+  - task: "Email & Phone Verification System"
+    implemented: true
+    working: true
+    file: "/app/backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "COMPREHENSIVE VERIFICATION TESTING COMPLETED: ✅ User registration with email_verified=false & phone_verified=false, ✅ Login preserves verification status, ✅ GET /auth/verification-status endpoint working, ✅ POST /auth/send-code for email with dev_code generation, ✅ Rate limiting (429 error) working correctly, ✅ Wrong code verification returns proper error with remaining attempts, ✅ Correct code verification successful, ✅ Email verification status updated correctly, ✅ Already verified email correctly rejected with Russian error message, ✅ Phone verification code sending and verification working, ✅ GET /auth/me shows both email_verified=true & phone_verified=true after complete flow. All 12 test steps passed - verification system is fully functional."
+
   - task: "Google OAuth Integration"
     implemented: true
     working: true
@@ -321,3 +333,5 @@ agent_communication:
     message: "Implemented 2 new features: (1) Category-only product search - q param now optional when category_id provided, (2) Nearby stores by geolocation - new /api/stores/nearby endpoint and updated /api/products/{id} to accept user_lat/user_lng and return stores sorted by distance. Please test: 1) GET /api/products/search?category_id=<any_category_id> (without q param), 2) GET /api/stores/nearby?user_lat=55.7558&user_lng=37.6173, 3) GET /api/products/<product_id>?user_lat=55.7558&user_lng=37.6173. Need to first create a store with location and products."
   - agent: "testing"
     message: "✅ ALL 3 NEW GEO FEATURES TESTED SUCCESSFULLY: 1) Category-only product search - works perfectly with/without text query, empty search returns [], 2) Nearby stores endpoint - correct distance sorting, proper error handling, max_distance filter works, 3) Product detail with distance - stores sorted by proximity with accurate Haversine calculations. All backend APIs functioning correctly with comprehensive test coverage including edge cases."
+  - agent: "testing"
+    message: "✅ VERIFICATION SYSTEM COMPREHENSIVE TESTING COMPLETED: All 12 verification test steps passed successfully including user registration with proper initial verification state (both false), email/phone verification code sending with dev codes for testing, rate limiting (60s cooldown), wrong code error handling with remaining attempts counter, correct code verification, verification status updates, already-verified rejection with Russian error messages, and final confirmation via /auth/me endpoint. The complete verification flow for both email and phone is working perfectly. Key features: 6-digit codes, 5-minute expiry, 5 max attempts, rate limiting, proper Russian error messages, and real-time status updates."

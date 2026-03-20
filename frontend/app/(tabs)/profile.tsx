@@ -275,6 +275,30 @@ export default function ProfileScreen() {
         >
           <AccountSwitcher />
 
+          {/* Verification Banner for Store Owner */}
+          {(!user?.email_verified || !user?.phone_verified) && (
+            <TouchableOpacity
+              style={styles.verificationBanner}
+              onPress={() => router.push('/verify')}
+              activeOpacity={0.8}
+            >
+              <View style={styles.verificationIcon}>
+                <Ionicons name="shield-checkmark" size={24} color="#F59E0B" />
+              </View>
+              <View style={styles.verificationInfo}>
+                <Text style={styles.verificationTitle}>Подтвердите аккаунт</Text>
+                <Text style={styles.verificationText}>
+                  {!user?.email_verified && !user?.phone_verified 
+                    ? 'Email и телефон не подтверждены'
+                    : !user?.email_verified 
+                      ? 'Email не подтверждён'
+                      : 'Телефон не подтверждён'}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={20} color="#F59E0B" />
+            </TouchableOpacity>
+          )}
+
           <View style={styles.storeHeader}>
             <View style={styles.storeInfoBlock}>
               <Ionicons name="storefront" size={48} color="#4F46E5" />
@@ -351,6 +375,30 @@ export default function ProfileScreen() {
         }
       >
         <AccountSwitcher />
+
+        {/* Verification Banner */}
+        {(!user?.email_verified || !user?.phone_verified) && (
+          <TouchableOpacity
+            style={styles.verificationBanner}
+            onPress={() => router.push('/verify')}
+            activeOpacity={0.8}
+          >
+            <View style={styles.verificationIcon}>
+              <Ionicons name="shield-checkmark" size={24} color="#F59E0B" />
+            </View>
+            <View style={styles.verificationInfo}>
+              <Text style={styles.verificationTitle}>Подтвердите аккаунт</Text>
+              <Text style={styles.verificationText}>
+                {!user?.email_verified && !user?.phone_verified 
+                  ? 'Email и телефон не подтверждены'
+                  : !user?.email_verified 
+                    ? 'Email не подтверждён'
+                    : 'Телефон не подтверждён'}
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={20} color="#F59E0B" />
+          </TouchableOpacity>
+        )}
 
         {/* Menu */}
         <View style={styles.menuSection}>
@@ -737,5 +785,38 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
     color: '#EF4444',
+  },
+  // Verification Banner
+  verificationBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFBEB',
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+  },
+  verificationIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#FEF3C7',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  verificationInfo: {
+    flex: 1,
+    marginLeft: 12,
+  },
+  verificationTitle: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: '#92400E',
+  },
+  verificationText: {
+    fontSize: 12,
+    color: '#B45309',
+    marginTop: 2,
   },
 });

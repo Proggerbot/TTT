@@ -13,6 +13,7 @@ from datetime import datetime, timezone, timedelta
 import bcrypt
 import jwt
 import httpx
+import random
 from enum import Enum
 
 ROOT_DIR = Path(__file__).parent
@@ -63,6 +64,10 @@ class PaymentMethod(str, Enum):
     CARD = "card"
     TRANSFER = "transfer"
 
+class VerificationType(str, Enum):
+    EMAIL = "email"
+    PHONE = "phone"
+
 # ==================== MODELS ====================
 
 # User Models
@@ -87,6 +92,8 @@ class UserLogin(BaseModel):
 class User(UserBase):
     user_id: str
     role: UserRole = UserRole.BUYER
+    email_verified: bool = False
+    phone_verified: bool = False
     created_at: datetime
     updated_at: Optional[datetime] = None
 
@@ -96,6 +103,15 @@ class UserUpdate(BaseModel):
     city: Optional[str] = None
     district: Optional[str] = None
     picture: Optional[str] = None
+
+# Verification Models
+class SendVerificationCode(BaseModel):
+    type: VerificationType  # "email" or "phone"
+    target: Optional[str] = None  # email or phone number (uses account email/phone if not provided)
+
+class VerifyCode(BaseModel):
+    code: str
+    type: VerificationType
 
 # Category Models
 class CategoryBase(BaseModel):
@@ -468,6 +484,8 @@ async def register_user(data: UserCreate):
         "phone": data.phone,
         "password_hash": hash_password(data.password),
         "role": UserRole.BUYER,
+        "email_verified": False,
+        "phone_verified": False,
         "created_at": now,
         "updated_at": now
     }
@@ -482,6 +500,8 @@ async def register_user(data: UserCreate):
         name=data.name,
         phone=data.phone,
         role=UserRole.BUYER,
+        email_verified=False,
+        phone_verified=False,
         created_at=now
     )
     
@@ -526,6 +546,8 @@ async def login_user(data: UserLogin, response: Response):
         district=user.get("district"),
         picture=user.get("picture"),
         role=user.get("role", UserRole.BUYER),
+        email_verified=user.get("email_verified", False),
+        phone_verified=user.get("phone_verified", False),
         created_at=user["created_at"]
     )
     
@@ -621,7 +643,11 @@ async def get_current_user_info(request: Request):
     if not user:
         raise HTTPException(status_code=401, detail="Not authenticated")
     
-    return User(**{k: v for k, v in user.items() if k != "password_hash"})
+    user_data = {k: v for k, v in user.items() if k not in ("password_hash", "_id")}
+    # Ensure verification fields have defaults for older accounts
+    user_data.setdefault("email_verified", False)
+    user_data.setdefault("phone_verified", False)
+    return User(**user_data)
 
 @api_router.post("/auth/logout")
 async def logout(request: Request, response: Response):
@@ -647,7 +673,195 @@ async def update_profile(data: UserUpdate, request: Request):
     )
     
     updated_user = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
-    return User(**{k: v for k, v in updated_user.items() if k != "password_hash"})
+    user_data = {k: v for k, v in updated_user.items() if k not in ("password_hash", "_id")}
+    user_data.setdefault("email_verified", False)
+    user_data.setdefault("phone_verified", False)
+    return User(**user_data)
+
+# ==================== VERIFICATION ====================
+
+VERIFICATION_CODE_EXPIRY_MINUTES = 5
+VERIFICATION_CODE_LENGTH = 6
+
+def generate_verification_code() -> str:
+    """Generate a 6-digit verification code"""
+    return str(random.randint(100000, 999999))
+
+async def send_email_code(email: str, code: str):
+    """Send verification code via email.
+    TODO: Integrate with real email service (SendGrid, Mailgun, SMTP).
+    Currently logs the code for development."""
+    logger.info(f"📧 VERIFICATION CODE for {email}: {code}")
+    # TODO: Replace with actual email sending:
+    # import sendgrid
+    # sg = sendgrid.SendGridAPIClient(api_key=os.environ.get('SENDGRID_API_KEY'))
+    # message = Mail(from_email='noreply@nameste.ru', to_emails=email, 
+    #                subject='Код подтверждения НаМесте', 
+    #                html_content=f'Ваш код: <b>{code}</b>')
+    # sg.send(message)
+    return True
+
+async def send_sms_code(phone: str, code: str):
+    """Send verification code via SMS.
+    TODO: Integrate with real SMS service (Twilio, SMS.ru, etc.).
+    Currently logs the code for development."""
+    logger.info(f"📱 SMS VERIFICATION CODE for {phone}: {code}")
+    # TODO: Replace with actual SMS sending:
+    # from twilio.rest import Client
+    # client = Client(os.environ['TWILIO_SID'], os.environ['TWILIO_AUTH_TOKEN'])
+    # client.messages.create(body=f'НаМесте: Ваш код {code}', 
+    #                        from_=os.environ['TWILIO_PHONE'], to=phone)
+    return True
+
+@api_router.post("/auth/send-code")
+async def send_verification_code(data: SendVerificationCode, request: Request):
+    """Send a 6-digit verification code via email or SMS"""
+    user = await require_user(request)
+    user_id = user["user_id"]
+    
+    if data.type == VerificationType.EMAIL:
+        target = data.target or user.get("email")
+        if not target:
+            raise HTTPException(status_code=400, detail="Email не указан")
+        
+        # Check if already verified
+        if user.get("email_verified"):
+            raise HTTPException(status_code=400, detail="Email уже подтверждён")
+    
+    elif data.type == VerificationType.PHONE:
+        target = data.target or user.get("phone")
+        if not target:
+            raise HTTPException(status_code=400, detail="Номер телефона не указан. Добавьте номер в профиле.")
+        
+        # Check if already verified
+        if user.get("phone_verified"):
+            raise HTTPException(status_code=400, detail="Телефон уже подтверждён")
+    else:
+        raise HTTPException(status_code=400, detail="Неверный тип верификации")
+    
+    # Rate limiting: max 1 code per 60 seconds
+    recent_code = await db.verification_codes.find_one({
+        "user_id": user_id,
+        "type": data.type,
+        "created_at": {"$gte": datetime.now(timezone.utc) - timedelta(seconds=60)}
+    })
+    if recent_code:
+        raise HTTPException(status_code=429, detail="Подождите 60 секунд перед повторной отправкой")
+    
+    # Generate code
+    code = generate_verification_code()
+    now = datetime.now(timezone.utc)
+    expires_at = now + timedelta(minutes=VERIFICATION_CODE_EXPIRY_MINUTES)
+    
+    # Invalidate previous codes
+    await db.verification_codes.update_many(
+        {"user_id": user_id, "type": data.type, "used": False},
+        {"$set": {"used": True}}
+    )
+    
+    # Save code to DB
+    await db.verification_codes.insert_one({
+        "code_id": f"vcode_{uuid.uuid4().hex[:12]}",
+        "user_id": user_id,
+        "type": data.type,
+        "target": target,
+        "code": code,
+        "expires_at": expires_at,
+        "used": False,
+        "attempts": 0,
+        "created_at": now,
+    })
+    
+    # Send code
+    if data.type == VerificationType.EMAIL:
+        await send_email_code(target, code)
+    else:
+        await send_sms_code(target, code)
+    
+    # In development mode, return the code in response
+    # TODO: Remove dev_code in production
+    return {
+        "message": f"Код отправлен на {'email' if data.type == VerificationType.EMAIL else 'телефон'}: {target}",
+        "expires_in": VERIFICATION_CODE_EXPIRY_MINUTES * 60,
+        "dev_code": code  # REMOVE IN PRODUCTION
+    }
+
+@api_router.post("/auth/verify-code")
+async def verify_code(data: VerifyCode, request: Request):
+    """Verify a 6-digit code sent via email or SMS"""
+    user = await require_user(request)
+    user_id = user["user_id"]
+    
+    # Find the latest unused code for this user and type
+    code_doc = await db.verification_codes.find_one(
+        {
+            "user_id": user_id,
+            "type": data.type,
+            "used": False,
+            "expires_at": {"$gte": datetime.now(timezone.utc)},
+        },
+        sort=[("created_at", -1)]
+    )
+    
+    if not code_doc:
+        raise HTTPException(status_code=400, detail="Код истёк или не найден. Запросите новый код.")
+    
+    # Check max attempts (5)
+    if code_doc.get("attempts", 0) >= 5:
+        await db.verification_codes.update_one(
+            {"code_id": code_doc["code_id"]},
+            {"$set": {"used": True}}
+        )
+        raise HTTPException(status_code=400, detail="Слишком много попыток. Запросите новый код.")
+    
+    # Increment attempts
+    await db.verification_codes.update_one(
+        {"code_id": code_doc["code_id"]},
+        {"$inc": {"attempts": 1}}
+    )
+    
+    # Verify code
+    if code_doc["code"] != data.code:
+        remaining = 5 - code_doc.get("attempts", 0) - 1
+        raise HTTPException(
+            status_code=400, 
+            detail=f"Неверный код. Осталось попыток: {remaining}"
+        )
+    
+    # Mark code as used
+    await db.verification_codes.update_one(
+        {"code_id": code_doc["code_id"]},
+        {"$set": {"used": True}}
+    )
+    
+    # Update user verification status
+    if data.type == VerificationType.EMAIL:
+        await db.users.update_one(
+            {"user_id": user_id},
+            {"$set": {"email_verified": True, "updated_at": datetime.now(timezone.utc)}}
+        )
+    elif data.type == VerificationType.PHONE:
+        await db.users.update_one(
+            {"user_id": user_id},
+            {"$set": {"phone_verified": True, "updated_at": datetime.now(timezone.utc)}}
+        )
+    
+    return {
+        "message": f"{'Email' if data.type == VerificationType.EMAIL else 'Телефон'} успешно подтверждён!",
+        "verified": True,
+        "type": data.type
+    }
+
+@api_router.get("/auth/verification-status")
+async def get_verification_status(request: Request):
+    """Get current user's verification status"""
+    user = await require_user(request)
+    return {
+        "email": user.get("email"),
+        "phone": user.get("phone"),
+        "email_verified": user.get("email_verified", False),
+        "phone_verified": user.get("phone_verified", False),
+    }
 
 # ==================== STORE AUTH ====================
 
@@ -670,6 +884,8 @@ async def register_store(data: StoreCreate, response: Response):
         "phone": data.phone,
         "password_hash": hash_password(data.password),
         "role": UserRole.STORE,
+        "email_verified": False,
+        "phone_verified": False,
         "created_at": now
     }
     await db.users.insert_one(user_doc)

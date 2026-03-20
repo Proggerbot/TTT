@@ -8,6 +8,8 @@ export interface User {
   district?: string;
   picture?: string;
   role: 'guest' | 'buyer' | 'store' | 'admin';
+  email_verified?: boolean;
+  phone_verified?: boolean;
   created_at: string;
 }
 

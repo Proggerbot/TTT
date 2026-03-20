@@ -45,6 +45,11 @@ export const authAPI = {
   me: () => api.get('/auth/me'),
   logout: () => api.post('/auth/logout'),
   updateProfile: (data: any) => api.put('/auth/profile', data),
+  sendVerificationCode: (data: { type: 'email' | 'phone'; target?: string }) =>
+    api.post('/auth/send-code', data),
+  verifyCode: (data: { code: string; type: 'email' | 'phone' }) =>
+    api.post('/auth/verify-code', data),
+  getVerificationStatus: () => api.get('/auth/verification-status'),
 };
 
 // Categories API
