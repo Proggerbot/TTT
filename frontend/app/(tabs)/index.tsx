@@ -8,24 +8,54 @@ import {
   RefreshControl,
   ActivityIndicator,
   FlatList,
+  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import * as Location from 'expo-location';
-import { SearchBar } from '../../src/components/SearchBar';
 import { ProductCard } from '../../src/components/ProductCard';
 import { StoreCard } from '../../src/components/StoreCard';
-import { CategoryIcon } from '../../src/components/CategoryIcon';
-import { categoriesAPI, productsAPI, storesAPI } from '../../src/utils/api';
-import { Category, Product, Store, NearbyStore } from '../../src/types';
+import { categoriesAPI, productsAPI, storesAPI, promotionsAPI } from '../../src/utils/api';
+import { Category, Product, NearbyStore } from '../../src/types';
 import { useAuthStore } from '../../src/store/authStore';
+
+const CATEGORY_COLORS: Record<string, { bg: string; icon: string }> = {
+  car: { bg: '#DBEAFE', icon: '#2563EB' },
+  hammer: { bg: '#FEF3C7', icon: '#D97706' },
+  paw: { bg: '#D1FAE5', icon: '#059669' },
+  bed: { bg: '#EDE9FE', icon: '#7C3AED' },
+  gift: { bg: '#FCE7F3', icon: '#DB2777' },
+  tv: { bg: '#E0E7FF', icon: '#4338CA' },
+  shirt: { bg: '#FFF7ED', icon: '#EA580C' },
+  cart: { bg: '#F0FDF4', icon: '#16A34A' },
+  football: { bg: '#FEF2F2', icon: '#DC2626' },
+  flower: { bg: '#FDF2F8', icon: '#BE185D' },
+  default: { bg: '#F3F4F6', icon: '#6B7280' },
+};
+
+const iconMap: Record<string, keyof typeof Ionicons.glyphMap> = {
+  car: 'car',
+  hammer: 'hammer',
+  paw: 'paw',
+  bed: 'bed',
+  gift: 'gift',
+  tv: 'tv',
+  shirt: 'shirt',
+  cart: 'cart',
+  football: 'football',
+  flower: 'flower',
+  default: 'cube',
+};
 
 export default function HomeScreen() {
   const router = useRouter();
   const { user, isAuthenticated } = useAuthStore();
+  const { width: windowWidth } = useWindowDimensions();
+  const categoryCellWidth = Math.floor((Math.min(windowWidth, 500) - 32) / 5);
   const [categories, setCategories] = useState<Category[]>([]);
   const [recentProducts, setRecentProducts] = useState<Product[]>([]);
+  const [promotedProducts, setPromotedProducts] = useState<any[]>([]);
   const [nearbyStoresData, setNearbyStoresData] = useState<NearbyStore[]>([]);
   const [trending, setTrending] = useState<{ query: string; count: number }[]>([]);
   const [loading, setLoading] = useState(true);
@@ -42,7 +72,13 @@ export default function HomeScreen() {
       ]);
       setCategories(catsRes.data);
       setRecentProducts(recentRes.data);
-      setTrending(trendingRes.data.slice(0, 8));
+      setTrending(trendingRes.data.slice(0, 6));
+
+      // Try to load promotions
+      try {
+        const promosRes = await promotionsAPI.getActive();
+        setPromotedProducts(promosRes.data.slice(0, 6));
+      } catch (_) {}
     } catch (error) {
       console.error('Error loading data:', error);
     } finally {
@@ -58,19 +94,15 @@ export default function HomeScreen() {
         setLocationName('Местоположение не определено');
         return;
       }
-
       const location = await Location.getCurrentPositionAsync({});
       setUserLocation({
         lat: location.coords.latitude,
         lng: location.coords.longitude,
       });
-
-      // Get address from coordinates
       const [address] = await Location.reverseGeocodeAsync({
         latitude: location.coords.latitude,
         longitude: location.coords.longitude,
       });
-
       if (address) {
         const parts = [];
         if (address.district) parts.push(address.district);
@@ -78,8 +110,6 @@ export default function HomeScreen() {
         if (address.city) parts.push(address.city);
         setLocationName(parts.join(', ') || address.city || 'Местоположение определено');
       }
-
-      // Fetch nearby stores once location is available
       try {
         const nearbyRes = await storesAPI.getNearby({
           user_lat: location.coords.latitude,
@@ -141,18 +171,20 @@ export default function HomeScreen() {
         }
         showsVerticalScrollIndicator={false}
       >
-        {/* Location Header */}
-        <TouchableOpacity style={styles.locationHeader} onPress={getLocation}>
-          <Ionicons name="location" size={18} color="#4F46E5" />
+        {/* Location Bar */}
+        <TouchableOpacity style={styles.locationBar} onPress={getLocation}>
+          <View style={styles.locationIcon}>
+            <Ionicons name="location" size={16} color="#4F46E5" />
+          </View>
           <Text style={styles.locationText} numberOfLines={1}>
-            {locationName || 'Определение местоположения...'}
+            {locationName || 'Определение...'}
           </Text>
-          <Ionicons name="chevron-down" size={16} color="#6B7280" />
+          <Ionicons name="chevron-down" size={16} color="#9CA3AF" />
         </TouchableOpacity>
 
-        {/* Header */}
-        <View style={styles.header}>
-          <View style={styles.headerTop}>
+        {/* Hero Section */}
+        <View style={styles.hero}>
+          <View style={styles.heroTop}>
             <View>
               <Text style={styles.logo}>НаМесте</Text>
               <Text style={styles.tagline}>Найди товар рядом</Text>
@@ -160,64 +192,105 @@ export default function HomeScreen() {
             <TouchableOpacity
               style={styles.storeButton}
               onPress={() => {
-                if (isStoreOwner) {
-                  router.push('/profile');
-                } else {
-                  router.push('/store-register');
-                }
+                if (isStoreOwner) router.push('/(tabs)/profile');
+                else router.push('/store-register');
               }}
             >
-              <Ionicons name="storefront-outline" size={18} color="#4F46E5" />
-              <Text style={styles.storeButtonText}>{isStoreOwner ? 'Мой магазин' : 'Я — магазин'}</Text>
+              <Ionicons name="storefront-outline" size={16} color="#FFF" />
+              <Text style={styles.storeButtonText}>
+                {isStoreOwner ? 'Мой магазин' : 'Я — магазин'}
+              </Text>
             </TouchableOpacity>
           </View>
 
-          {/* Search Bar - Entire block is clickable */}
+          {/* Search */}
           <TouchableOpacity
-            style={styles.searchContainer}
+            style={styles.searchBar}
             onPress={() => router.push('/search')}
             activeOpacity={0.8}
           >
-            <View style={styles.searchBarWrapper}>
-              <Ionicons name="search" size={20} color="#9CA3AF" />
-              <Text style={styles.searchPlaceholder}>Введите название товара...</Text>
+            <Ionicons name="search" size={20} color="#9CA3AF" />
+            <Text style={styles.searchPlaceholder}>Что ищете?</Text>
+            <View style={styles.searchHint}>
+              <Ionicons name="mic-outline" size={18} color="#9CA3AF" />
             </View>
           </TouchableOpacity>
         </View>
 
-        {/* Categories */}
+        {/* Categories Grid */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Категории</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.categoriesRow}>
-            {categories.map((category) => (
-              <TouchableOpacity
-                key={category.category_id}
-                style={styles.categoryItem}
-                onPress={() => handleCategoryPress(category)}
-              >
-                <CategoryIcon icon={category.icon} size={24} />
-                <Text style={styles.categoryName}>{category.name}</Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>Категории</Text>
+            <TouchableOpacity onPress={() => router.push('/(tabs)/categories')}>
+              <Text style={styles.seeAll}>Все</Text>
+            </TouchableOpacity>
+          </View>
+          <View style={styles.categoriesGrid}>
+            {categories.slice(0, 10).map((category) => {
+              const colors = CATEGORY_COLORS[category.icon] || CATEGORY_COLORS.default;
+              const icon = iconMap[category.icon] || iconMap.default;
+              return (
+                <TouchableOpacity
+                  key={category.category_id}
+                  style={[styles.categoryCell, { width: categoryCellWidth }]}
+                  onPress={() => handleCategoryPress(category)}
+                  activeOpacity={0.7}
+                >
+                  <View style={[styles.categoryIconBox, { backgroundColor: colors.bg }]}>
+                    <Ionicons name={icon} size={22} color={colors.icon} />
+                  </View>
+                  <Text style={styles.categoryLabel} numberOfLines={1}>{category.name}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
         </View>
 
         {/* Trending Searches */}
         {trending.length > 0 && (
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Сейчас ищут</Text>
-            <View style={styles.trendingContainer}>
+            <Text style={styles.sectionTitlePadded}>Сейчас ищут</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.trendingScroll}>
               {trending.map((item, index) => (
                 <TouchableOpacity
                   key={index}
-                  style={styles.trendingItem}
+                  style={styles.trendingChip}
                   onPress={() => handleSearch(item.query)}
                 >
-                  <Ionicons name="trending-up" size={14} color="#6B7280" />
+                  <Ionicons name="trending-up" size={14} color="#4F46E5" />
                   <Text style={styles.trendingText}>{item.query}</Text>
                 </TouchableOpacity>
               ))}
+            </ScrollView>
+          </View>
+        )}
+
+        {/* Promotions */}
+        {promotedProducts.length > 0 && (
+          <View style={styles.section}>
+            <View style={styles.sectionHeader}>
+              <View style={styles.sectionTitleRow}>
+                <Ionicons name="flame" size={18} color="#EF4444" />
+                <Text style={styles.sectionTitle}>Акции</Text>
+              </View>
             </View>
+            <FlatList
+              data={promotedProducts}
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              keyExtractor={(item, idx) => item.product?.product_id || String(idx)}
+              contentContainerStyle={styles.horizontalList}
+              renderItem={({ item }) => (
+                <View style={styles.promoCardWrap}>
+                  {item.product && (
+                    <ProductCard
+                      product={item.product}
+                      onPress={() => router.push(`/product/${item.product.product_id}`)}
+                    />
+                  )}
+                </View>
+              )}
+            />
           </View>
         )}
 
@@ -225,9 +298,9 @@ export default function HomeScreen() {
         {recentProducts.length > 0 && (
           <View style={styles.section}>
             <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Недавно добавленные</Text>
+              <Text style={styles.sectionTitle}>Новые товары</Text>
               <TouchableOpacity onPress={() => router.push('/search')}>
-                <Text style={styles.seeAllText}>Все</Text>
+                <Text style={styles.seeAll}>Все</Text>
               </TouchableOpacity>
             </View>
             <FlatList
@@ -235,11 +308,11 @@ export default function HomeScreen() {
               horizontal
               showsHorizontalScrollIndicator={false}
               keyExtractor={(item) => item.product_id}
-              contentContainerStyle={styles.productsRow}
+              contentContainerStyle={styles.horizontalList}
               renderItem={({ item }) => (
-                <View style={styles.productCardContainer}>
-                  <ProductCard 
-                    product={item} 
+                <View style={styles.productCardWrap}>
+                  <ProductCard
+                    product={item}
                     onPress={() => handleProductPress(item)}
                     showEditButton={isStoreOwner && item.store_id === user?.user_id}
                     onEdit={() => router.push({ pathname: '/store-panel/edit-product', params: { id: item.product_id } })}
@@ -259,208 +332,204 @@ export default function HomeScreen() {
                 <Text style={styles.sectionTitle}>Магазины рядом</Text>
               </View>
             </View>
-            <FlatList
-              data={nearbyStoresData}
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              keyExtractor={(item) => item.store.store_id}
-              contentContainerStyle={styles.productsRow}
-              renderItem={({ item }) => (
-                <View style={styles.nearbyStoreCard}>
-                  <StoreCard
-                    store={item.store}
-                    onPress={() => router.push(`/store/${item.store.store_id}`)}
-                    distance={item.distance}
-                  />
-                </View>
-              )}
-            />
+            {nearbyStoresData.slice(0, 5).map((item) => (
+              <View key={item.store.store_id} style={styles.nearbyStoreWrap}>
+                <StoreCard
+                  store={item.store}
+                  onPress={() => router.push(`/store/${item.store.store_id}`)}
+                  distance={item.distance}
+                />
+              </View>
+            ))}
           </View>
         )}
 
         {/* Empty State */}
         {recentProducts.length === 0 && categories.length > 0 && (
           <View style={styles.emptyState}>
-            <Ionicons name="cube-outline" size={48} color="#D1D5DB" />
+            <View style={styles.emptyIcon}>
+              <Ionicons name="cube-outline" size={40} color="#9CA3AF" />
+            </View>
             <Text style={styles.emptyTitle}>Товары появятся здесь</Text>
-            <Text style={styles.emptyText}>
-              Когда магазины добавят свои товары
-            </Text>
+            <Text style={styles.emptyText}>Когда магазины добавят свои товары</Text>
+            {!isAuthenticated && (
+              <TouchableOpacity
+                style={styles.emptyAction}
+                onPress={() => router.push('/store-register')}
+              >
+                <Text style={styles.emptyActionText}>Добавить свой магазин</Text>
+              </TouchableOpacity>
+            )}
           </View>
         )}
+
+        <View style={{ height: 16 }} />
       </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F9FAFB',
-  },
-  loadingContainer: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  scrollView: {
-    flex: 1,
-  },
-  scrollContent: {
-    paddingBottom: 24,
-  },
-  locationHeader: {
+  container: { flex: 1, backgroundColor: '#F9FAFB', maxWidth: 500, alignSelf: 'center' as const, width: '100%' },
+  loadingContainer: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  scrollView: { flex: 1 },
+  scrollContent: { paddingBottom: 16 },
+
+  // Location Bar
+  locationBar: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingVertical: 10,
-    backgroundColor: '#EEF2FF',
     gap: 8,
   },
-  locationText: {
-    flex: 1,
-    fontSize: 14,
-    fontWeight: '500',
-    color: '#4B5563',
+  locationIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: '#EEF2FF',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  header: {
-    padding: 16,
-    paddingTop: 12,
+  locationText: { flex: 1, fontSize: 13, fontWeight: '500', color: '#6B7280' },
+
+  // Hero
+  hero: {
+    paddingHorizontal: 16,
+    paddingBottom: 20,
   },
-  headerTop: {
+  heroTop: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
     marginBottom: 16,
   },
-  logo: {
-    fontSize: 28,
-    fontWeight: '800',
-    color: '#4F46E5',
-  },
-  tagline: {
-    fontSize: 14,
-    color: '#6B7280',
-    marginTop: 2,
-  },
+  logo: { fontSize: 30, fontWeight: '800', color: '#4F46E5', letterSpacing: -0.5 },
+  tagline: { fontSize: 14, color: '#6B7280', marginTop: 2 },
   storeButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#EEF2FF',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 8,
+    backgroundColor: '#4F46E5',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 12,
     gap: 6,
   },
-  storeButtonText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#4F46E5',
-  },
-  searchContainer: {
-    marginTop: 8,
-  },
-  searchBarWrapper: {
+  storeButtonText: { fontSize: 13, fontWeight: '600', color: '#FFF' },
+
+  // Search
+  searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F3F4F6',
-    borderRadius: 12,
+    backgroundColor: '#FFF',
+    borderRadius: 14,
     paddingHorizontal: 16,
-    height: 48,
+    height: 52,
     gap: 12,
+    shadowColor: '#4F46E5',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    elevation: 3,
+    borderWidth: 1,
+    borderColor: '#EEF2FF',
   },
-  searchPlaceholder: {
-    fontSize: 16,
-    color: '#9CA3AF',
+  searchPlaceholder: { flex: 1, fontSize: 16, color: '#9CA3AF' },
+  searchHint: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: '#F3F4F6',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  section: {
-    marginTop: 24,
-  },
+
+  // Sections
+  section: { marginTop: 24 },
   sectionHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 16,
-    marginBottom: 12,
+    marginBottom: 14,
   },
-  sectionTitle: {
+  sectionTitle: { fontSize: 18, fontWeight: '700', color: '#1F2937' },
+  sectionTitlePadded: {
     fontSize: 18,
     fontWeight: '700',
     color: '#1F2937',
-    marginBottom: 12,
     paddingHorizontal: 16,
+    marginBottom: 12,
   },
-  seeAllText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#4F46E5',
+  sectionTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  seeAll: { fontSize: 14, fontWeight: '600', color: '#4F46E5' },
+
+  // Categories Grid
+  categoriesGrid: {
+    flexDirection: 'row' as const,
+    flexWrap: 'wrap' as const,
+    paddingHorizontal: 16,
+    justifyContent: 'flex-start' as const,
   },
-  categoriesRow: {
-    paddingHorizontal: 12,
-    gap: 12,
+  categoryCell: {
+    alignItems: 'center' as const,
+    paddingVertical: 10,
   },
-  categoryItem: {
+  categoryIconBox: {
+    width: 48,
+    height: 48,
+    borderRadius: 14,
     alignItems: 'center',
-    width: 80,
+    justifyContent: 'center',
   },
-  categoryName: {
-    fontSize: 12,
+  categoryLabel: {
+    fontSize: 11,
+    fontWeight: '500',
     color: '#4B5563',
-    marginTop: 8,
+    marginTop: 6,
     textAlign: 'center',
   },
-  trendingContainer: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    paddingHorizontal: 16,
-    gap: 8,
-  },
-  trendingItem: {
+
+  // Trending
+  trendingScroll: { paddingHorizontal: 16, gap: 8 },
+  trendingChip: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#FFF',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 20,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 24,
     gap: 6,
     borderWidth: 1,
     borderColor: '#E5E7EB',
   },
-  trendingText: {
-    fontSize: 13,
-    color: '#4B5563',
-  },
-  productsRow: {
-    paddingHorizontal: 12,
-  },
-  productCardContainer: {
-    width: 180,
-    marginHorizontal: 4,
-  },
-  nearbyStoreCard: {
-    width: 260,
-    marginHorizontal: 4,
-  },
-  sectionTitleRow: {
-    flexDirection: 'row',
+  trendingText: { fontSize: 13, fontWeight: '500', color: '#374151' },
+
+  // Horizontal Lists
+  horizontalList: { paddingHorizontal: 12 },
+  productCardWrap: { width: 170, marginHorizontal: 4 },
+  promoCardWrap: { width: 170, marginHorizontal: 4 },
+  nearbyStoreWrap: { paddingHorizontal: 16, marginBottom: 0 },
+
+  // Empty
+  emptyState: { alignItems: 'center', paddingVertical: 48, paddingHorizontal: 32 },
+  emptyIcon: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: '#F3F4F6',
     alignItems: 'center',
-    gap: 6,
+    justifyContent: 'center',
+    marginBottom: 16,
   },
-  emptyState: {
-    alignItems: 'center',
-    paddingVertical: 48,
-    paddingHorizontal: 32,
+  emptyTitle: { fontSize: 17, fontWeight: '600', color: '#4B5563' },
+  emptyText: { fontSize: 14, color: '#9CA3AF', textAlign: 'center', marginTop: 4 },
+  emptyAction: {
+    marginTop: 20,
+    backgroundColor: '#4F46E5',
+    paddingHorizontal: 24,
+    paddingVertical: 12,
+    borderRadius: 12,
   },
-  emptyTitle: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#4B5563',
-    marginTop: 16,
-  },
-  emptyText: {
-    fontSize: 14,
-    color: '#9CA3AF',
-    textAlign: 'center',
-    marginTop: 4,
-  },
+  emptyActionText: { color: '#FFF', fontSize: 15, fontWeight: '600' },
 });

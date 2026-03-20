@@ -27,7 +27,7 @@ export const StoreCard: React.FC<Props> = ({ store, onPress, distance }) => {
           <Image source={{ uri: photo }} style={styles.image} />
         ) : (
           <View style={styles.placeholder}>
-            <Ionicons name="storefront" size={32} color="#D1D5DB" />
+            <Ionicons name="storefront" size={28} color="#C4B5FD" />
           </View>
         )}
         {store.status === 'verified' && (
@@ -36,38 +36,40 @@ export const StoreCard: React.FC<Props> = ({ store, onPress, distance }) => {
           </View>
         )}
       </View>
-      
+
       <View style={styles.info}>
-        <Text style={styles.name} numberOfLines={1}>{store.name}</Text>
-        
-        <View style={styles.ratingRow}>
-          <Ionicons name="star" size={14} color="#F59E0B" />
-          <Text style={styles.rating}>{store.rating.toFixed(1)}</Text>
-          <Text style={styles.reviews}>({store.reviews_count})</Text>
-        </View>
-        
-        <View style={styles.addressRow}>
-          <Ionicons name="location-outline" size={14} color="#6B7280" />
-          <Text style={styles.address} numberOfLines={1}>
-            {store.address.street}, {store.address.city}
-          </Text>
+        <View style={styles.topRow}>
+          <Text style={styles.name} numberOfLines={1}>{store.name}</Text>
           {distanceStr && (
             <View style={styles.distanceBadge}>
               <Text style={styles.distanceText}>{distanceStr}</Text>
             </View>
           )}
         </View>
-        
+
+        <View style={styles.ratingRow}>
+          <Ionicons name="star" size={13} color="#F59E0B" />
+          <Text style={styles.rating}>{store.rating.toFixed(1)}</Text>
+          <Text style={styles.reviews}>({store.reviews_count})</Text>
+        </View>
+
+        <View style={styles.addressRow}>
+          <Ionicons name="location-outline" size={13} color="#9CA3AF" />
+          <Text style={styles.address} numberOfLines={1}>
+            {store.address.street}, {store.address.city}
+          </Text>
+        </View>
+
         <View style={styles.tagsRow}>
           {store.has_delivery && (
             <View style={styles.tag}>
-              <Ionicons name="bicycle-outline" size={12} color="#4F46E5" />
+              <Ionicons name="bicycle-outline" size={11} color="#4F46E5" />
               <Text style={styles.tagText}>Доставка</Text>
             </View>
           )}
           {store.payment_methods.includes('card') && (
             <View style={styles.tag}>
-              <Ionicons name="card-outline" size={12} color="#4F46E5" />
+              <Ionicons name="card-outline" size={11} color="#4F46E5" />
               <Text style={styles.tagText}>Карта</Text>
             </View>
           )}
@@ -88,12 +90,12 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.05,
     shadowRadius: 8,
     elevation: 2,
-    marginBottom: 12,
+    marginBottom: 10,
   },
   imageContainer: {
-    width: 100,
-    height: 100,
-    backgroundColor: '#F9FAFB',
+    width: 96,
+    height: 96,
+    backgroundColor: '#F3F4F6',
   },
   image: {
     width: '100%',
@@ -105,30 +107,48 @@ const styles = StyleSheet.create({
     height: '100%',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#F3F4F6',
+    backgroundColor: '#EEF2FF',
   },
   verifiedBadge: {
     position: 'absolute',
-    top: 8,
-    right: 8,
+    top: 6,
+    right: 6,
     backgroundColor: '#FFF',
     borderRadius: 10,
-    padding: 2,
+    padding: 1,
   },
   info: {
     flex: 1,
-    padding: 12,
+    padding: 10,
+    justifyContent: 'space-between',
+  },
+  topRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
   },
   name: {
     fontSize: 15,
     fontWeight: '600',
     color: '#1F2937',
+    flex: 1,
+  },
+  distanceBadge: {
+    backgroundColor: '#EEF2FF',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 8,
+    marginLeft: 8,
+  },
+  distanceText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#4F46E5',
   },
   ratingRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 3,
   },
   rating: {
     fontSize: 13,
@@ -136,7 +156,7 @@ const styles = StyleSheet.create({
     color: '#1F2937',
   },
   reviews: {
-    fontSize: 12,
+    fontSize: 11,
     color: '#9CA3AF',
   },
   addressRow: {
@@ -149,33 +169,21 @@ const styles = StyleSheet.create({
     color: '#6B7280',
     flex: 1,
   },
-  distanceBadge: {
-    backgroundColor: '#EEF2FF',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 8,
-    marginLeft: 4,
-  },
-  distanceText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#4F46E5',
-  },
   tagsRow: {
     flexDirection: 'row',
-    gap: 8,
+    gap: 6,
   },
   tag: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#EEF2FF',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
     borderRadius: 6,
-    gap: 4,
+    gap: 3,
   },
   tagText: {
-    fontSize: 11,
+    fontSize: 10,
     color: '#4F46E5',
     fontWeight: '500',
   },

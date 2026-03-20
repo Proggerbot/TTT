@@ -10,15 +10,139 @@ import {
   ScrollView,
   TextInput,
   Linking,
+  Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import { SearchBar } from '../src/components/SearchBar';
-import { ProductCard } from '../src/components/ProductCard';
 import { productsAPI, categoriesAPI } from '../src/utils/api';
 import { SearchResult, Category } from '../src/types';
+
+const formatDistance = (km: number | null | undefined): string | null => {
+  if (km === null || km === undefined) return null;
+  if (km < 1) return `${Math.round(km * 1000)} м`;
+  if (km < 10) return `${km.toFixed(1)} км`;
+  return `${Math.round(km)} км`;
+};
+
+const SearchResultCard: React.FC<{
+  result: SearchResult;
+  onPress: () => void;
+  hasLocation: boolean;
+}> = ({ result, onPress, hasLocation }) => {
+  const distanceStr = formatDistance(result.distance);
+  const discount = result.old_price ? Math.round((1 - result.price / result.old_price) * 100) : 0;
+
+  return (
+    <TouchableOpacity style={cardStyles.card} onPress={onPress} activeOpacity={0.7}>
+      {/* Image */}
+      <View style={cardStyles.imageWrap}>
+        {result.photo ? (
+          <Image source={{ uri: result.photo }} style={cardStyles.image} resizeMode="cover" />
+        ) : (
+          <View style={cardStyles.imagePlaceholder}>
+            <Ionicons name="image-outline" size={24} color="#D1D5DB" />
+          </View>
+        )}
+        {discount > 0 && (
+          <View style={cardStyles.discountBadge}>
+            <Text style={cardStyles.discountText}>-{discount}%</Text>
+          </View>
+        )}
+      </View>
+
+      {/* Info */}
+      <View style={cardStyles.info}>
+        <Text style={cardStyles.name} numberOfLines={2}>{result.name}</Text>
+
+        <View style={cardStyles.priceRow}>
+          <Text style={cardStyles.price}>{result.price.toLocaleString('ru-RU')} ₽</Text>
+          {result.old_price ? (
+            <Text style={cardStyles.oldPrice}>{result.old_price.toLocaleString('ru-RU')} ₽</Text>
+          ) : null}
+        </View>
+
+        <View style={cardStyles.storeRow}>
+          <Ionicons name="storefront-outline" size={13} color="#6B7280" />
+          <Text style={cardStyles.storeName} numberOfLines={1}>{result.store_name}</Text>
+        </View>
+
+        <View style={cardStyles.bottomRow}>
+          {result.store_address_street ? (
+            <View style={cardStyles.addressChip}>
+              <Ionicons name="location-outline" size={12} color="#6B7280" />
+              <Text style={cardStyles.addressText} numberOfLines={1}>
+                {result.store_address_street}
+              </Text>
+            </View>
+          ) : null}
+          <View style={cardStyles.badges}>
+            {hasLocation && distanceStr ? (
+              <View style={cardStyles.badge}>
+                <Ionicons name="navigate-outline" size={11} color="#4F46E5" />
+                <Text style={cardStyles.badgeText}>{distanceStr}</Text>
+              </View>
+            ) : null}
+            {result.has_delivery ? (
+              <View style={[cardStyles.badge, cardStyles.deliveryBadge]}>
+                <Ionicons name="bicycle-outline" size={11} color="#059669" />
+              </View>
+            ) : null}
+          </View>
+        </View>
+      </View>
+    </TouchableOpacity>
+  );
+};
+
+const cardStyles = StyleSheet.create({
+  card: {
+    backgroundColor: '#FFF',
+    borderRadius: 14,
+    flexDirection: 'row',
+    overflow: 'hidden',
+    marginBottom: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  imageWrap: {
+    width: 108,
+    height: 108,
+    backgroundColor: '#F3F4F6',
+    position: 'relative',
+  },
+  image: { width: '100%', height: '100%' },
+  imagePlaceholder: {
+    width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center',
+  },
+  discountBadge: {
+    position: 'absolute', top: 6, left: 6, backgroundColor: '#EF4444',
+    paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6,
+  },
+  discountText: { color: '#FFF', fontSize: 10, fontWeight: '700' },
+  info: { flex: 1, padding: 10, justifyContent: 'space-between' },
+  name: { fontSize: 14, fontWeight: '600', color: '#1F2937', lineHeight: 18 },
+  priceRow: { flexDirection: 'row', alignItems: 'baseline', gap: 6, marginTop: 4 },
+  price: { fontSize: 16, fontWeight: '800', color: '#1F2937' },
+  oldPrice: { fontSize: 12, color: '#9CA3AF', textDecorationLine: 'line-through' },
+  storeRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 },
+  storeName: { fontSize: 12, color: '#6B7280', flex: 1 },
+  bottomRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 },
+  addressChip: { flexDirection: 'row', alignItems: 'center', gap: 3, flex: 1 },
+  addressText: { fontSize: 11, color: '#9CA3AF', flex: 1 },
+  badges: { flexDirection: 'row', gap: 4 },
+  badge: {
+    flexDirection: 'row', alignItems: 'center', gap: 3,
+    backgroundColor: '#EEF2FF', paddingHorizontal: 6, paddingVertical: 3, borderRadius: 6,
+  },
+  badgeText: { fontSize: 10, fontWeight: '600', color: '#4F46E5' },
+  deliveryBadge: { backgroundColor: '#D1FAE5' },
+});
 
 export default function SearchScreen() {
   const router = useRouter();
@@ -201,12 +325,11 @@ export default function SearchScreen() {
   };
 
   const renderProduct = ({ item, index }: { item: SearchResult; index: number }) => (
-    <View style={[styles.productItem, index % 2 === 1 && styles.productItemRight]}>
-      <ProductCard
-        product={item}
+    <View style={styles.searchResultItem}>
+      <SearchResultCard
+        result={item}
         onPress={() => handleProductPress(item)}
-        showStoreInfo={true}
-        showDistance={!!userLocation}
+        hasLocation={!!userLocation}
       />
     </View>
   );
@@ -332,9 +455,7 @@ export default function SearchScreen() {
           data={results}
           renderItem={renderProduct}
           keyExtractor={(item, index) => `${item.product_id}_${item.store_id}_${index}`}
-          numColumns={2}
           contentContainerStyle={styles.listContent}
-          columnWrapperStyle={styles.row}
           showsVerticalScrollIndicator={false}
           ListHeaderComponent={
             <Text style={styles.resultsCount}>{getResultsTitle()}</Text>
@@ -560,11 +681,9 @@ const styles = StyleSheet.create({
   // Loading & Results
   loadingContainer: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
   loadingText: { fontSize: 14, color: '#6B7280' },
-  listContent: { padding: 12 },
-  row: { justifyContent: 'space-between' },
-  productItem: { width: '48%' },
-  productItemRight: { marginLeft: '4%' },
-  resultsCount: { fontSize: 14, color: '#6B7280', marginBottom: 12, paddingHorizontal: 4 },
+  listContent: { padding: 16 },
+  searchResultItem: { width: '100%' },
+  resultsCount: { fontSize: 14, color: '#6B7280', marginBottom: 12, fontWeight: '500' },
   emptyState: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32 },
   emptyTitle: { fontSize: 18, fontWeight: '600', color: '#4B5563', marginTop: 16 },
   emptyText: { fontSize: 14, color: '#9CA3AF', textAlign: 'center', marginTop: 4 },

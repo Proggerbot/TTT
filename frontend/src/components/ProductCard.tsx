@@ -19,9 +19,9 @@ const formatDistance = (km: number | null | undefined): string | null => {
   return `${Math.round(km)} км`;
 };
 
-export const ProductCard: React.FC<Props> = ({ 
-  product, 
-  onPress, 
+export const ProductCard: React.FC<Props> = ({
+  product,
+  onPress,
   showStoreInfo = false,
   showDistance = false,
   showEditButton = false,
@@ -37,72 +37,76 @@ export const ProductCard: React.FC<Props> = ({
   const distance = isSearchResult ? (product as SearchResult).distance : undefined;
   const hasDelivery = isSearchResult ? (product as SearchResult).has_delivery : false;
   const distanceStr = formatDistance(distance);
+  const discount = oldPrice ? Math.round((1 - price / oldPrice) * 100) : 0;
 
   return (
-    <TouchableOpacity style={styles.card} onPress={onPress} activeOpacity={0.8}>
+    <TouchableOpacity style={styles.card} onPress={onPress} activeOpacity={0.75}>
       {/* Image */}
       <View style={styles.imageContainer}>
         {photo ? (
           <Image source={{ uri: photo }} style={styles.image} resizeMode="cover" />
         ) : (
           <View style={styles.imagePlaceholder}>
-            <Ionicons name="image-outline" size={28} color="#D1D5DB" />
+            <Ionicons name="image-outline" size={32} color="#D1D5DB" />
           </View>
         )}
-        {oldPrice && (
-          <View style={styles.saleBadge}>
-            <Text style={styles.saleText}>
-              -{Math.round((1 - price / oldPrice) * 100)}%
-            </Text>
+        
+        {/* Badges */}
+        {oldPrice ? (
+          <View style={styles.discountBadge}>
+            <Text style={styles.discountText}>-{discount}%</Text>
           </View>
-        )}
-        {showDistance && distanceStr && (
+        ) : null}
+        
+        {showDistance && distanceStr ? (
           <View style={styles.distanceBadge}>
             <Ionicons name="location" size={10} color="#FFF" />
             <Text style={styles.distanceText}>{distanceStr}</Text>
           </View>
-        )}
-        {hasDelivery && (
+        ) : null}
+        
+        {hasDelivery ? (
           <View style={styles.deliveryBadge}>
-            <Ionicons name="bicycle" size={10} color="#FFF" />
+            <Ionicons name="bicycle" size={11} color="#FFF" />
           </View>
-        )}
+        ) : null}
       </View>
 
       {/* Info */}
       <View style={styles.info}>
         <Text style={styles.name} numberOfLines={2}>{product.name}</Text>
-        
-        <View style={styles.priceRow}>
+
+        <View style={styles.priceBlock}>
           <Text style={styles.price}>{price?.toLocaleString('ru-RU')} ₽</Text>
-          {oldPrice && (
-            <Text style={styles.oldPrice}>{oldPrice.toLocaleString('ru-RU')}</Text>
-          )}
+          {oldPrice ? (
+            <Text style={styles.oldPrice}>{oldPrice.toLocaleString('ru-RU')} ₽</Text>
+          ) : null}
         </View>
 
-        {/* Store info - shown for search results */}
-        {showStoreInfo && storeName && (
-          <View style={styles.storeRow}>
-            <Ionicons name="storefront-outline" size={12} color="#6B7280" />
-            <Text style={styles.storeText} numberOfLines={1}>{storeName}</Text>
+        {/* Store info for search results */}
+        {showStoreInfo && storeName ? (
+          <View style={styles.storeInfoBlock}>
+            <View style={styles.storeRow}>
+              <Ionicons name="storefront-outline" size={12} color="#6B7280" />
+              <Text style={styles.storeText} numberOfLines={1}>{storeName}</Text>
+            </View>
+            {storeStreet ? (
+              <View style={styles.addressRow}>
+                <Ionicons name="location-outline" size={11} color="#9CA3AF" />
+                <Text style={styles.addressText} numberOfLines={1}>
+                  {storeStreet}{storeCity ? `, ${storeCity}` : ''}
+                </Text>
+              </View>
+            ) : null}
           </View>
-        )}
+        ) : null}
 
-        {showStoreInfo && storeStreet && (
-          <View style={styles.addressRow}>
-            <Ionicons name="location-outline" size={12} color="#9CA3AF" />
-            <Text style={styles.addressText} numberOfLines={1}>
-              {storeStreet}{storeCity ? `, ${storeCity}` : ''}
-            </Text>
-          </View>
-        )}
-
-        {showEditButton && (
+        {showEditButton ? (
           <TouchableOpacity style={styles.editButton} onPress={onEdit}>
             <Ionicons name="create-outline" size={14} color="#4F46E5" />
             <Text style={styles.editText}>Изменить</Text>
           </TouchableOpacity>
-        )}
+        ) : null}
       </View>
     </TouchableOpacity>
   );
@@ -111,19 +115,19 @@ export const ProductCard: React.FC<Props> = ({
 const styles = StyleSheet.create({
   card: {
     backgroundColor: '#FFF',
-    borderRadius: 12,
+    borderRadius: 16,
     overflow: 'hidden',
     marginBottom: 12,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.06,
-    shadowRadius: 6,
+    shadowRadius: 8,
     elevation: 2,
   },
   imageContainer: {
     width: '100%',
     aspectRatio: 1,
-    backgroundColor: '#F3F4F6',
+    backgroundColor: '#F8F9FA',
     position: 'relative',
   },
   image: {
@@ -135,17 +139,18 @@ const styles = StyleSheet.create({
     height: '100%',
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: '#F3F4F6',
   },
-  saleBadge: {
+  discountBadge: {
     position: 'absolute',
     top: 8,
     left: 8,
     backgroundColor: '#EF4444',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
   },
-  saleText: {
+  discountText: {
     color: '#FFF',
     fontSize: 11,
     fontWeight: '700',
@@ -156,10 +161,10 @@ const styles = StyleSheet.create({
     right: 8,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(79, 70, 229, 0.85)',
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 8,
+    backgroundColor: 'rgba(79, 70, 229, 0.9)',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 10,
     gap: 3,
   },
   distanceText: {
@@ -171,29 +176,30 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: 8,
     left: 8,
-    backgroundColor: 'rgba(16, 185, 129, 0.85)',
-    paddingHorizontal: 6,
-    paddingVertical: 4,
-    borderRadius: 8,
+    backgroundColor: 'rgba(16, 185, 129, 0.9)',
+    paddingHorizontal: 7,
+    paddingVertical: 5,
+    borderRadius: 10,
   },
   info: {
-    padding: 10,
+    padding: 12,
   },
   name: {
     fontSize: 13,
     fontWeight: '600',
     color: '#1F2937',
     lineHeight: 18,
+    minHeight: 36,
   },
-  priceRow: {
+  priceBlock: {
     flexDirection: 'row',
     alignItems: 'baseline',
     marginTop: 6,
     gap: 6,
   },
   price: {
-    fontSize: 16,
-    fontWeight: '700',
+    fontSize: 17,
+    fontWeight: '800',
     color: '#1F2937',
   },
   oldPrice: {
@@ -201,16 +207,22 @@ const styles = StyleSheet.create({
     color: '#9CA3AF',
     textDecorationLine: 'line-through',
   },
+  storeInfoBlock: {
+    marginTop: 8,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: '#F3F4F6',
+  },
   storeRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 6,
     gap: 4,
   },
   storeText: {
     fontSize: 12,
     color: '#6B7280',
     flex: 1,
+    fontWeight: '500',
   },
   addressRow: {
     flexDirection: 'row',

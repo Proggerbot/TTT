@@ -52,7 +52,6 @@ export default function TabLayout() {
           tabBarIcon: ({ color, size }) => (
             <Ionicons name="heart" size={size} color={color} />
           ),
-          href: isAuthenticated ? '/favorites' : null,
         }}
       />
       <Tabs.Screen
