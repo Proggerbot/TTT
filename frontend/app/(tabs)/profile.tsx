@@ -13,19 +13,26 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { useAuthStore } from '../../src/store/authStore';
-import { storesAPI, subscriptionsAPI, notificationsAPI, searchHistoryAPI } from '../../src/utils/api';
+import { useAuthStore, SavedAccount } from '../../src/store/authStore';
+import { storesAPI, subscriptionsAPI, notificationsAPI } from '../../src/utils/api';
 import { Store, Subscription, Notification as NotificationType } from '../../src/types';
+
+const MAX_ACCOUNTS = 3;
 
 export default function ProfileScreen() {
   const router = useRouter();
-  const { user, isAuthenticated, isLoading: authLoading, logout } = useAuthStore();
+  const { 
+    user, isAuthenticated, isLoading: authLoading, 
+    logout, savedAccounts, switchAccount, removeAccount, loadSavedAccounts 
+  } = useAuthStore();
   const [store, setStore] = useState<Store | null>(null);
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [notifications, setNotifications] = useState<NotificationType[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [switching, setSwitching] = useState(false);
+  const [showAccountPicker, setShowAccountPicker] = useState(false);
 
   const loadData = useCallback(async () => {
     if (!isAuthenticated) {
@@ -33,6 +40,7 @@ export default function ProfileScreen() {
       return;
     }
     try {
+      await loadSavedAccounts();
       if (user?.role === 'store') {
         const storeRes = await storesAPI.getMy();
         setStore(storeRes.data);
@@ -64,17 +72,71 @@ export default function ProfileScreen() {
   };
 
   const handleLogout = () => {
-    Alert.alert('Выход', 'Вы уверены, что хотите выйти?', [
+    Alert.alert('Выход', 'Вы уверены, что хотите выйти из этого аккаунта?', [
       { text: 'Отмена', style: 'cancel' },
       { text: 'Выйти', style: 'destructive', onPress: logout },
     ]);
   };
 
-  if (authLoading) {
+  const handleSwitchAccount = async (account: SavedAccount) => {
+    if (account.user_id === user?.user_id) return;
+    
+    setSwitching(true);
+    setShowAccountPicker(false);
+    try {
+      await switchAccount(account.user_id);
+      // Reset local state to reload
+      setStore(null);
+      setSubscriptions([]);
+      setNotifications([]);
+      setUnreadCount(0);
+      setLoading(true);
+      // Data will reload via useEffect
+    } catch (error: any) {
+      Alert.alert('Ошибка', error.message || 'Не удалось переключить аккаунт');
+    } finally {
+      setSwitching(false);
+    }
+  };
+
+  const handleRemoveAccount = (account: SavedAccount) => {
+    if (account.user_id === user?.user_id) {
+      Alert.alert('Ошибка', 'Нельзя удалить активный аккаунт. Сначала переключитесь на другой.');
+      return;
+    }
+    
+    Alert.alert(
+      'Удалить аккаунт',
+      `Удалить ${account.name} (${account.email}) из списка быстрого доступа?`,
+      [
+        { text: 'Отмена', style: 'cancel' },
+        {
+          text: 'Удалить',
+          style: 'destructive',
+          onPress: () => removeAccount(account.user_id),
+        },
+      ]
+    );
+  };
+
+  const handleAddAccount = () => {
+    if (savedAccounts.length >= MAX_ACCOUNTS) {
+      Alert.alert('Лимит', `Максимум ${MAX_ACCOUNTS} аккаунта. Удалите один из существующих.`);
+      return;
+    }
+    setShowAccountPicker(false);
+    router.push('/login');
+  };
+
+  const otherAccounts = savedAccounts.filter(a => a.user_id !== user?.user_id);
+  const canAddMore = savedAccounts.length < MAX_ACCOUNTS;
+
+  if (authLoading || switching) {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color="#4F46E5" />
+          {switching && <Text style={styles.switchingText}>Переключение аккаунта...</Text>}
         </View>
       </SafeAreaView>
     );
@@ -103,6 +165,103 @@ export default function ProfileScreen() {
     );
   }
 
+  // Account Switcher Component
+  const AccountSwitcher = () => (
+    <View style={styles.accountSwitcher}>
+      {/* Current Account */}
+      <TouchableOpacity
+        style={styles.currentAccount}
+        onPress={() => setShowAccountPicker(!showAccountPicker)}
+        activeOpacity={0.7}
+      >
+        <View style={styles.accountRow}>
+          {user?.picture ? (
+            <Image source={{ uri: user.picture }} style={styles.avatar} />
+          ) : (
+            <View style={styles.avatarPlaceholder}>
+              <Ionicons name="person" size={28} color="#9CA3AF" />
+            </View>
+          )}
+          <View style={styles.userInfo}>
+            <Text style={styles.userName}>{user?.name}</Text>
+            <Text style={styles.userEmail}>{user?.email}</Text>
+            {user?.role === 'store' && (
+              <View style={styles.roleBadge}>
+                <Ionicons name="storefront" size={12} color="#4F46E5" />
+                <Text style={styles.roleText}>Магазин</Text>
+              </View>
+            )}
+          </View>
+          <View style={styles.switcherArrow}>
+            <Ionicons 
+              name={showAccountPicker ? 'chevron-up' : 'chevron-down'} 
+              size={20} 
+              color="#6B7280" 
+            />
+            {savedAccounts.length > 1 && (
+              <View style={styles.accountCountBadge}>
+                <Text style={styles.accountCountText}>{savedAccounts.length}</Text>
+              </View>
+            )}
+          </View>
+        </View>
+      </TouchableOpacity>
+
+      {/* Dropdown with other accounts */}
+      {showAccountPicker && (
+        <View style={styles.accountDropdown}>
+          {otherAccounts.map((account) => (
+            <View key={account.user_id} style={styles.otherAccountRow}>
+              <TouchableOpacity
+                style={styles.otherAccountInfo}
+                onPress={() => handleSwitchAccount(account)}
+                activeOpacity={0.6}
+              >
+                {account.picture ? (
+                  <Image source={{ uri: account.picture }} style={styles.smallAvatar} />
+                ) : (
+                  <View style={styles.smallAvatarPlaceholder}>
+                    <Ionicons name="person" size={18} color="#9CA3AF" />
+                  </View>
+                )}
+                <View style={styles.otherAccountDetails}>
+                  <Text style={styles.otherAccountName}>{account.name}</Text>
+                  <Text style={styles.otherAccountEmail}>{account.email}</Text>
+                </View>
+                {account.role === 'store' && (
+                  <View style={styles.miniRoleBadge}>
+                    <Ionicons name="storefront" size={10} color="#4F46E5" />
+                  </View>
+                )}
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.removeAccountButton}
+                onPress={() => handleRemoveAccount(account)}
+              >
+                <Ionicons name="close-circle" size={22} color="#D1D5DB" />
+              </TouchableOpacity>
+            </View>
+          ))}
+
+          {/* Add Account Button */}
+          {canAddMore && (
+            <TouchableOpacity 
+              style={styles.addAccountButton} 
+              onPress={handleAddAccount}
+            >
+              <View style={styles.addAccountIcon}>
+                <Ionicons name="add" size={20} color="#4F46E5" />
+              </View>
+              <Text style={styles.addAccountText}>
+                Добавить аккаунт ({savedAccounts.length}/{MAX_ACCOUNTS})
+              </Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      )}
+    </View>
+  );
+
   // Store Panel
   if (user?.role === 'store' && store) {
     return (
@@ -114,8 +273,10 @@ export default function ProfileScreen() {
             <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} colors={['#4F46E5']} />
           }
         >
+          <AccountSwitcher />
+
           <View style={styles.storeHeader}>
-            <View style={styles.storeInfo}>
+            <View style={styles.storeInfoBlock}>
               <Ionicons name="storefront" size={48} color="#4F46E5" />
               <View style={styles.storeDetails}>
                 <Text style={styles.storeName}>{store.name}</Text>
@@ -189,20 +350,7 @@ export default function ProfileScreen() {
           <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} colors={['#4F46E5']} />
         }
       >
-        {/* User Header */}
-        <View style={styles.userHeader}>
-          {user?.picture ? (
-            <Image source={{ uri: user.picture }} style={styles.avatar} />
-          ) : (
-            <View style={styles.avatarPlaceholder}>
-              <Ionicons name="person" size={32} color="#9CA3AF" />
-            </View>
-          )}
-          <View style={styles.userInfo}>
-            <Text style={styles.userName}>{user?.name}</Text>
-            <Text style={styles.userEmail}>{user?.email}</Text>
-          </View>
-        </View>
+        <AccountSwitcher />
 
         {/* Menu */}
         <View style={styles.menuSection}>
@@ -276,6 +424,11 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 12,
+  },
+  switchingText: {
+    fontSize: 14,
+    color: '#6B7280',
   },
   header: {
     padding: 16,
@@ -292,6 +445,7 @@ const styles = StyleSheet.create({
   scrollContent: {
     padding: 16,
   },
+  // Auth Prompt
   authPrompt: {
     flex: 1,
     alignItems: 'center',
@@ -333,29 +487,35 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
   },
-  userHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  // Account Switcher
+  accountSwitcher: {
     backgroundColor: '#FFF',
     borderRadius: 16,
-    padding: 16,
     marginBottom: 16,
+    overflow: 'hidden',
+  },
+  currentAccount: {
+    padding: 16,
+  },
+  accountRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   avatar: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
   },
   avatarPlaceholder: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
     backgroundColor: '#F3F4F6',
     alignItems: 'center',
     justifyContent: 'center',
   },
   userInfo: {
-    marginLeft: 16,
+    marginLeft: 14,
     flex: 1,
   },
   userName: {
@@ -364,17 +524,126 @@ const styles = StyleSheet.create({
     color: '#1F2937',
   },
   userEmail: {
-    fontSize: 14,
+    fontSize: 13,
     color: '#6B7280',
     marginTop: 2,
   },
+  roleBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#EEF2FF',
+    alignSelf: 'flex-start',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+    marginTop: 4,
+    gap: 4,
+  },
+  roleText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#4F46E5',
+  },
+  switcherArrow: {
+    alignItems: 'center',
+    gap: 4,
+  },
+  accountCountBadge: {
+    backgroundColor: '#4F46E5',
+    borderRadius: 10,
+    width: 20,
+    height: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  accountCountText: {
+    color: '#FFF',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  // Account Dropdown
+  accountDropdown: {
+    borderTopWidth: 1,
+    borderTopColor: '#F3F4F6',
+    paddingVertical: 8,
+  },
+  otherAccountRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
+  otherAccountInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+  },
+  smallAvatar: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+  },
+  smallAvatarPlaceholder: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#F3F4F6',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  otherAccountDetails: {
+    marginLeft: 12,
+    flex: 1,
+  },
+  otherAccountName: {
+    fontSize: 15,
+    fontWeight: '500',
+    color: '#1F2937',
+  },
+  otherAccountEmail: {
+    fontSize: 12,
+    color: '#9CA3AF',
+    marginTop: 1,
+  },
+  miniRoleBadge: {
+    backgroundColor: '#EEF2FF',
+    borderRadius: 6,
+    padding: 4,
+    marginRight: 8,
+  },
+  removeAccountButton: {
+    padding: 6,
+  },
+  addAccountButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    gap: 12,
+  },
+  addAccountIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 2,
+    borderColor: '#E5E7EB',
+    borderStyle: 'dashed',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addAccountText: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: '#4F46E5',
+  },
+  // Store
   storeHeader: {
     backgroundColor: '#FFF',
     borderRadius: 16,
     padding: 16,
     marginBottom: 16,
   },
-  storeInfo: {
+  storeInfoBlock: {
     flexDirection: 'row',
     alignItems: 'center',
   },
@@ -423,6 +692,7 @@ const styles = StyleSheet.create({
     color: '#6B7280',
     marginTop: 4,
   },
+  // Menu
   menuSection: {
     backgroundColor: '#FFF',
     borderRadius: 16,
