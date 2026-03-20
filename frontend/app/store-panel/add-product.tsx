@@ -10,10 +10,12 @@ import {
   ScrollView,
   ActivityIndicator,
   Alert,
+  Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
 import { productsAPI, categoriesAPI } from '../../src/utils/api';
 import { Category } from '../../src/types';
 
@@ -31,10 +33,21 @@ export default function AddProductScreen() {
   const [status, setStatus] = useState('in_stock');
   const [brand, setBrand] = useState('');
   const [sku, setSku] = useState('');
+  const [photos, setPhotos] = useState<string[]>([]);
 
   useEffect(() => {
     loadCategories();
+    requestPermissions();
   }, []);
+
+  const requestPermissions = async () => {
+    if (Platform.OS !== 'web') {
+      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (status !== 'granted') {
+        Alert.alert('Внимание', 'Для загрузки фото нужен доступ к галерее');
+      }
+    }
+  };
 
   const loadCategories = async () => {
     try {
@@ -43,6 +56,77 @@ export default function AddProductScreen() {
     } catch (error) {
       console.error('Error loading categories:', error);
     }
+  };
+
+  const pickImage = async () => {
+    if (photos.length >= 5) {
+      Alert.alert('Ограничение', 'Максимум 5 фотографий');
+      return;
+    }
+
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.7,
+        base64: true,
+      });
+
+      if (!result.canceled && result.assets[0].base64) {
+        const base64Image = `data:image/jpeg;base64,${result.assets[0].base64}`;
+        setPhotos([...photos, base64Image]);
+      }
+    } catch (error) {
+      console.error('Error picking image:', error);
+      Alert.alert('Ошибка', 'Не удалось загрузить изображение');
+    }
+  };
+
+  const takePhoto = async () => {
+    if (photos.length >= 5) {
+      Alert.alert('Ограничение', 'Максимум 5 фотографий');
+      return;
+    }
+
+    const { status } = await ImagePicker.requestCameraPermissionsAsync();
+    if (status !== 'granted') {
+      Alert.alert('Внимание', 'Для съёмки нужен доступ к камере');
+      return;
+    }
+
+    try {
+      const result = await ImagePicker.launchCameraAsync({
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.7,
+        base64: true,
+      });
+
+      if (!result.canceled && result.assets[0].base64) {
+        const base64Image = `data:image/jpeg;base64,${result.assets[0].base64}`;
+        setPhotos([...photos, base64Image]);
+      }
+    } catch (error) {
+      console.error('Error taking photo:', error);
+      Alert.alert('Ошибка', 'Не удалось сделать фото');
+    }
+  };
+
+  const removePhoto = (index: number) => {
+    setPhotos(photos.filter((_, i) => i !== index));
+  };
+
+  const showPhotoOptions = () => {
+    Alert.alert(
+      'Добавить фото',
+      'Выберите источник',
+      [
+        { text: 'Камера', onPress: takePhoto },
+        { text: 'Галерея', onPress: pickImage },
+        { text: 'Отмена', style: 'cancel' },
+      ]
+    );
   };
 
   const handleSubmit = async () => {
@@ -72,7 +156,7 @@ export default function AddProductScreen() {
         status,
         brand: brand.trim() || undefined,
         sku: sku.trim() || undefined,
-        photos: [],
+        photos: photos,
       });
 
       Alert.alert('Успешно!', 'Товар добавлен', [
@@ -120,6 +204,37 @@ export default function AddProductScreen() {
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled"
         >
+          {/* Photo Section */}
+          <View style={styles.photoSection}>
+            <Text style={styles.label}>Фотографии товара</Text>
+            <Text style={styles.photoHint}>Добавьте до 5 фотографий</Text>
+            
+            <ScrollView 
+              horizontal 
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.photoList}
+            >
+              {photos.map((photo, index) => (
+                <View key={index} style={styles.photoItem}>
+                  <Image source={{ uri: photo }} style={styles.photoImage} />
+                  <TouchableOpacity 
+                    style={styles.removePhotoButton}
+                    onPress={() => removePhoto(index)}
+                  >
+                    <Ionicons name="close-circle" size={24} color="#EF4444" />
+                  </TouchableOpacity>
+                </View>
+              ))}
+              
+              {photos.length < 5 && (
+                <TouchableOpacity style={styles.addPhotoButton} onPress={showPhotoOptions}>
+                  <Ionicons name="camera" size={32} color="#9CA3AF" />
+                  <Text style={styles.addPhotoText}>Добавить</Text>
+                </TouchableOpacity>
+              )}
+            </ScrollView>
+          </View>
+
           <View style={styles.inputContainer}>
             <Text style={styles.label}>Название *</Text>
             <TextInput
@@ -308,6 +423,53 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     padding: 16,
+  },
+  photoSection: {
+    marginBottom: 20,
+  },
+  photoHint: {
+    fontSize: 13,
+    color: '#9CA3AF',
+    marginTop: 4,
+    marginBottom: 12,
+  },
+  photoList: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  photoItem: {
+    width: 100,
+    height: 100,
+    borderRadius: 12,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  photoImage: {
+    width: '100%',
+    height: '100%',
+  },
+  removePhotoButton: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    backgroundColor: '#FFF',
+    borderRadius: 12,
+  },
+  addPhotoButton: {
+    width: 100,
+    height: 100,
+    borderRadius: 12,
+    borderWidth: 2,
+    borderColor: '#E5E7EB',
+    borderStyle: 'dashed',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#F9FAFB',
+  },
+  addPhotoText: {
+    fontSize: 12,
+    color: '#9CA3AF',
+    marginTop: 4,
   },
   inputContainer: {
     marginBottom: 16,
