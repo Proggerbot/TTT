@@ -101,12 +101,22 @@ export interface SearchResult {
   name: string;
   description?: string;
   category_id: string;
-  min_price: number;
-  max_price: number;
-  stores_count: number;
+  price: number;
+  old_price?: number;
   photo?: string;
   brand?: string;
-  min_distance?: number | null; // Distance in km to nearest store
+  // Store info
+  store_id: string;
+  store_name: string;
+  store_city?: string;
+  store_address_street?: string;
+  store_rating: number;
+  store_phone?: string;
+  has_delivery: boolean;
+  // Distance and status
+  distance?: number | null;
+  status?: string;
+  quantity_text?: string;
 }
 
 export interface NearbyStore {

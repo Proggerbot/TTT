@@ -109,11 +109,17 @@ export default function ProductDetailScreen() {
   };
 
   const handleNavigate = (address: { lat?: number; lng?: number; street: string; city: string }) => {
-    const query = address.lat && address.lng
-      ? `${address.lat},${address.lng}`
-      : encodeURIComponent(`${address.street}, ${address.city}`);
-    
-    Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${query}`);
+    // Yandex Maps: route from user location to store
+    if (userLocation && address.lat && address.lng) {
+      const url = `https://yandex.ru/maps/?rtext=${userLocation.lat},${userLocation.lng}~${address.lat},${address.lng}&rtt=auto`;
+      Linking.openURL(url);
+    } else if (address.lat && address.lng) {
+      const url = `https://yandex.ru/maps/?pt=${address.lng},${address.lat}&z=16&l=map`;
+      Linking.openURL(url);
+    } else {
+      const query = encodeURIComponent(`${address.street}, ${address.city}`);
+      Linking.openURL(`https://yandex.ru/maps/?text=${query}`);
+    }
   };
 
   const handleReportUnavailable = async (storeId: string) => {

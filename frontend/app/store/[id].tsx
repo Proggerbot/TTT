@@ -83,11 +83,13 @@ export default function StoreDetailScreen() {
 
   const handleNavigate = () => {
     if (!store) return;
-    const query = store.address.lat && store.address.lng
-      ? `${store.address.lat},${store.address.lng}`
-      : encodeURIComponent(`${store.address.street}, ${store.address.city}`);
-    
-    Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${query}`);
+    if (store.address.lat && store.address.lng) {
+      const url = `https://yandex.ru/maps/?pt=${store.address.lng},${store.address.lat}&z=16&l=map`;
+      Linking.openURL(url);
+    } else {
+      const query = encodeURIComponent(`${store.address.street}, ${store.address.city}`);
+      Linking.openURL(`https://yandex.ru/maps/?text=${query}`);
+    }
   };
 
   if (loading) {

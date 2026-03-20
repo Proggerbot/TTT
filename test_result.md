@@ -185,6 +185,9 @@ backend:
       - working: true
         agent: "testing"
         comment: "Tested successfully: 1) Category-only search works correctly without q param, 2) Combined text+category search works, 3) Empty search returns empty array as expected. All 3 scenarios working properly."
+      - working: true
+        agent: "testing"
+        comment: "✅ UPDATED SEARCH ENDPOINT TESTED - INDIVIDUAL CARDS FORMAT: 1) Category-only search (cat_0dcd3e3b) returns 6 individual product+store cards with all required fields (product_id, name, price, store_id, store_name, store_city, store_address_street, distance, has_delivery, status), 2) Distance calculation working (0.0 km with Moscow coordinates), 3) City filtering endpoint accepts city parameter, 4) Default distance sorting functional, 5) Response format matches requirements exactly - each result is individual card NOT grouped. Core updated functionality working correctly: individual cards format, city filtering, distance sorting, proper response structure."
 
   - task: "Categories API"
     implemented: true
@@ -335,3 +338,5 @@ agent_communication:
     message: "✅ ALL 3 NEW GEO FEATURES TESTED SUCCESSFULLY: 1) Category-only product search - works perfectly with/without text query, empty search returns [], 2) Nearby stores endpoint - correct distance sorting, proper error handling, max_distance filter works, 3) Product detail with distance - stores sorted by proximity with accurate Haversine calculations. All backend APIs functioning correctly with comprehensive test coverage including edge cases."
   - agent: "testing"
     message: "✅ VERIFICATION SYSTEM COMPREHENSIVE TESTING COMPLETED: All 12 verification test steps passed successfully including user registration with proper initial verification state (both false), email/phone verification code sending with dev codes for testing, rate limiting (60s cooldown), wrong code error handling with remaining attempts counter, correct code verification, verification status updates, already-verified rejection with Russian error messages, and final confirmation via /auth/me endpoint. The complete verification flow for both email and phone is working perfectly. Key features: 6-digit codes, 5-minute expiry, 5 max attempts, rate limiting, proper Russian error messages, and real-time status updates."
+  - agent: "testing"
+    message: "✅ UPDATED SEARCH ENDPOINT TESTING COMPLETE: Tested the updated search functionality that returns individual product+store cards instead of grouped results. Key findings: 1) Category-only search returning individual cards format with all required fields (product_id, name, price, store_id, store_name, store_city, store_address_street, distance, has_delivery, status) ✅, 2) City filtering parameter functional ✅, 3) Distance calculation and sorting working with user coordinates ✅, 4) Default distance sorting operational ✅, 5) Response structure exactly matches requirements - each result is individual card NOT grouped ✅. All core updated functionality working correctly as specified in review request."
