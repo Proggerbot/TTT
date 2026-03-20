@@ -1,0 +1,156 @@
+import React from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, Image } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { Store } from '../types';
+
+interface Props {
+  store: Store;
+  onPress: () => void;
+}
+
+export const StoreCard: React.FC<Props> = ({ store, onPress }) => {
+  const photo = store.photos?.[0];
+
+  return (
+    <TouchableOpacity style={styles.container} onPress={onPress} activeOpacity={0.7}>
+      <View style={styles.imageContainer}>
+        {photo ? (
+          <Image source={{ uri: photo }} style={styles.image} />
+        ) : (
+          <View style={styles.placeholder}>
+            <Ionicons name="storefront" size={32} color="#D1D5DB" />
+          </View>
+        )}
+        {store.status === 'verified' && (
+          <View style={styles.verifiedBadge}>
+            <Ionicons name="checkmark-circle" size={16} color="#10B981" />
+          </View>
+        )}
+      </View>
+      
+      <View style={styles.info}>
+        <Text style={styles.name} numberOfLines={1}>{store.name}</Text>
+        
+        <View style={styles.ratingRow}>
+          <Ionicons name="star" size={14} color="#F59E0B" />
+          <Text style={styles.rating}>{store.rating.toFixed(1)}</Text>
+          <Text style={styles.reviews}>({store.reviews_count})</Text>
+        </View>
+        
+        <View style={styles.addressRow}>
+          <Ionicons name="location-outline" size={14} color="#6B7280" />
+          <Text style={styles.address} numberOfLines={1}>
+            {store.address.street}, {store.address.city}
+          </Text>
+        </View>
+        
+        <View style={styles.tagsRow}>
+          {store.has_delivery && (
+            <View style={styles.tag}>
+              <Ionicons name="bicycle-outline" size={12} color="#4F46E5" />
+              <Text style={styles.tagText}>Доставка</Text>
+            </View>
+          )}
+          {store.payment_methods.includes('card') && (
+            <View style={styles.tag}>
+              <Ionicons name="card-outline" size={12} color="#4F46E5" />
+              <Text style={styles.tagText}>Карта</Text>
+            </View>
+          )}
+        </View>
+      </View>
+    </TouchableOpacity>
+  );
+};
+
+const styles = StyleSheet.create({
+  container: {
+    backgroundColor: '#FFF',
+    borderRadius: 16,
+    overflow: 'hidden',
+    flexDirection: 'row',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
+    marginBottom: 12,
+  },
+  imageContainer: {
+    width: 100,
+    height: 100,
+    backgroundColor: '#F9FAFB',
+  },
+  image: {
+    width: '100%',
+    height: '100%',
+    resizeMode: 'cover',
+  },
+  placeholder: {
+    width: '100%',
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#F3F4F6',
+  },
+  verifiedBadge: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+    backgroundColor: '#FFF',
+    borderRadius: 10,
+    padding: 2,
+  },
+  info: {
+    flex: 1,
+    padding: 12,
+    justifyContent: 'space-between',
+  },
+  name: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: '#1F2937',
+  },
+  ratingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  rating: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#1F2937',
+  },
+  reviews: {
+    fontSize: 12,
+    color: '#9CA3AF',
+  },
+  addressRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  address: {
+    fontSize: 12,
+    color: '#6B7280',
+    flex: 1,
+  },
+  tagsRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  tag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#EEF2FF',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    gap: 4,
+  },
+  tagText: {
+    fontSize: 11,
+    color: '#4F46E5',
+    fontWeight: '500',
+  },
+});

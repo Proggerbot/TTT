@@ -1,0 +1,1820 @@
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, Query, Response, Request
+from fastapi.security import HTTPBearer
+from dotenv import load_dotenv
+from starlette.middleware.cors import CORSMiddleware
+from motor.motor_asyncio import AsyncIOMotorClient
+import os
+import logging
+from pathlib import Path
+from pydantic import BaseModel, Field, EmailStr
+from typing import List, Optional, Dict, Any
+import uuid
+from datetime import datetime, timezone, timedelta
+import bcrypt
+import jwt
+import httpx
+from enum import Enum
+
+ROOT_DIR = Path(__file__).parent
+load_dotenv(ROOT_DIR / '.env')
+
+# MongoDB connection
+mongo_url = os.environ['MONGO_URL']
+client = AsyncIOMotorClient(mongo_url)
+db = client[os.environ.get('DB_NAME', 'nameste_db')]
+
+# JWT Settings
+JWT_SECRET = os.environ.get('JWT_SECRET', 'nameste-super-secret-key-2025')
+JWT_ALGORITHM = "HS256"
+JWT_EXPIRATION_DAYS = 7
+
+# Create the main app
+app = FastAPI(title="НаМесте API", version="1.0.0")
+
+# Create a router with /api prefix
+api_router = APIRouter(prefix="/api")
+
+# Logging
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+logger = logging.getLogger(__name__)
+
+# ==================== ENUMS ====================
+
+class UserRole(str, Enum):
+    GUEST = "guest"
+    BUYER = "buyer"
+    STORE = "store"
+    ADMIN = "admin"
+
+class StoreStatus(str, Enum):
+    PENDING = "pending"
+    VERIFIED = "verified"
+    BLOCKED = "blocked"
+
+class ProductStatus(str, Enum):
+    IN_STOCK = "in_stock"
+    LOW_STOCK = "low_stock"
+    ON_ORDER = "on_order"
+    COMING_SOON = "coming_soon"
+    OUT_OF_STOCK = "out_of_stock"
+
+class PaymentMethod(str, Enum):
+    CASH = "cash"
+    CARD = "card"
+    TRANSFER = "transfer"
+
+# ==================== MODELS ====================
+
+# User Models
+class UserBase(BaseModel):
+    email: EmailStr
+    name: str
+    phone: Optional[str] = None
+    city: Optional[str] = None
+    district: Optional[str] = None
+    picture: Optional[str] = None
+
+class UserCreate(BaseModel):
+    email: EmailStr
+    password: str
+    name: str
+    phone: Optional[str] = None
+
+class UserLogin(BaseModel):
+    email: EmailStr
+    password: str
+
+class User(UserBase):
+    user_id: str
+    role: UserRole = UserRole.BUYER
+    created_at: datetime
+    updated_at: Optional[datetime] = None
+
+class UserUpdate(BaseModel):
+    name: Optional[str] = None
+    phone: Optional[str] = None
+    city: Optional[str] = None
+    district: Optional[str] = None
+    picture: Optional[str] = None
+
+# Category Models
+class CategoryBase(BaseModel):
+    name: str
+    icon: str
+    slug: str
+    parent_id: Optional[str] = None
+    synonyms: List[str] = []
+
+class Category(CategoryBase):
+    category_id: str
+    created_at: datetime
+
+class CategoryCreate(CategoryBase):
+    pass
+
+# Store Models
+class StoreAddress(BaseModel):
+    street: str
+    city: str
+    district: Optional[str] = None
+    postal_code: Optional[str] = None
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+
+class WorkingHours(BaseModel):
+    monday: Optional[str] = None
+    tuesday: Optional[str] = None
+    wednesday: Optional[str] = None
+    thursday: Optional[str] = None
+    friday: Optional[str] = None
+    saturday: Optional[str] = None
+    sunday: Optional[str] = None
+
+class StoreBase(BaseModel):
+    name: str
+    description: Optional[str] = None
+    address: StoreAddress
+    phone: str
+    email: Optional[EmailStr] = None
+    website: Optional[str] = None
+    working_hours: Optional[WorkingHours] = None
+    payment_methods: List[PaymentMethod] = [PaymentMethod.CASH, PaymentMethod.CARD]
+    has_delivery: bool = False
+    delivery_radius: Optional[float] = None
+    categories: List[str] = []
+    photos: List[str] = []
+
+class StoreCreate(StoreBase):
+    password: str
+    inn: Optional[str] = None
+    ogrn: Optional[str] = None
+
+class Store(StoreBase):
+    store_id: str
+    owner_id: str
+    status: StoreStatus = StoreStatus.PENDING
+    rating: float = 0.0
+    reviews_count: int = 0
+    views_count: int = 0
+    calls_count: int = 0
+    created_at: datetime
+    updated_at: Optional[datetime] = None
+    verified_at: Optional[datetime] = None
+
+class StoreUpdate(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    address: Optional[StoreAddress] = None
+    phone: Optional[str] = None
+    email: Optional[EmailStr] = None
+    website: Optional[str] = None
+    working_hours: Optional[WorkingHours] = None
+    payment_methods: Optional[List[PaymentMethod]] = None
+    has_delivery: Optional[bool] = None
+    delivery_radius: Optional[float] = None
+    categories: Optional[List[str]] = None
+    photos: Optional[List[str]] = None
+
+# Product Models
+class ProductBase(BaseModel):
+    name: str
+    description: Optional[str] = None
+    category_id: str
+    price: float
+    old_price: Optional[float] = None
+    quantity: Optional[int] = None
+    quantity_text: Optional[str] = None  # "много", "мало", "1-2 шт"
+    status: ProductStatus = ProductStatus.IN_STOCK
+    sku: Optional[str] = None
+    barcode: Optional[str] = None
+    brand: Optional[str] = None
+    manufacturer: Optional[str] = None
+    characteristics: Optional[Dict[str, Any]] = None
+    photos: List[str] = []
+    video_url: Optional[str] = None
+    expiry_date: Optional[datetime] = None
+
+class ProductCreate(ProductBase):
+    pass
+
+class Product(ProductBase):
+    product_id: str
+    store_id: str
+    store_name: Optional[str] = None
+    views_count: int = 0
+    likes_count: int = 0
+    created_at: datetime
+    updated_at: Optional[datetime] = None
+    is_promoted: bool = False
+    promotion_type: Optional[str] = None
+
+class ProductUpdate(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    category_id: Optional[str] = None
+    price: Optional[float] = None
+    old_price: Optional[float] = None
+    quantity: Optional[int] = None
+    quantity_text: Optional[str] = None
+    status: Optional[ProductStatus] = None
+    sku: Optional[str] = None
+    barcode: Optional[str] = None
+    brand: Optional[str] = None
+    manufacturer: Optional[str] = None
+    characteristics: Optional[Dict[str, Any]] = None
+    photos: Optional[List[str]] = None
+    video_url: Optional[str] = None
+    expiry_date: Optional[datetime] = None
+
+# Search Models
+class SearchResult(BaseModel):
+    product_id: str
+    name: str
+    description: Optional[str] = None
+    category_id: str
+    min_price: float
+    max_price: float
+    stores_count: int
+    photo: Optional[str] = None
+    brand: Optional[str] = None
+
+class ProductInStore(BaseModel):
+    store_id: str
+    store_name: str
+    store_address: StoreAddress
+    store_phone: str
+    store_rating: float
+    price: float
+    status: ProductStatus
+    quantity_text: Optional[str] = None
+    distance: Optional[float] = None
+    updated_at: Optional[datetime] = None
+    has_delivery: bool = False
+    is_open_now: bool = True
+
+# Favorite Models
+class FavoriteCreate(BaseModel):
+    item_id: str
+    item_type: str  # "product" or "store"
+
+class Favorite(BaseModel):
+    favorite_id: str
+    user_id: str
+    item_id: str
+    item_type: str
+    created_at: datetime
+
+# Subscription Models
+class SubscriptionCreate(BaseModel):
+    product_name: str
+    category_id: Optional[str] = None
+    max_price: Optional[float] = None
+
+class Subscription(BaseModel):
+    subscription_id: str
+    user_id: str
+    product_name: str
+    category_id: Optional[str] = None
+    max_price: Optional[float] = None
+    created_at: datetime
+    last_notified: Optional[datetime] = None
+
+# Review Models
+class ReviewCreate(BaseModel):
+    store_id: str
+    rating: int = Field(ge=1, le=5)
+    text: Optional[str] = None
+    photos: List[str] = []
+
+class Review(BaseModel):
+    review_id: str
+    user_id: str
+    user_name: str
+    store_id: str
+    rating: int
+    text: Optional[str] = None
+    photos: List[str] = []
+    created_at: datetime
+    is_verified_purchase: bool = False
+
+# Promotion Models
+class PromotionCreate(BaseModel):
+    product_id: str
+    promotion_type: str  # "discount", "gift", "day_deal", "happy_hours"
+    description: Optional[str] = None
+    start_date: datetime
+    end_date: datetime
+    happy_hours_start: Optional[str] = None
+    happy_hours_end: Optional[str] = None
+
+class Promotion(PromotionCreate):
+    promotion_id: str
+    store_id: str
+    created_at: datetime
+
+# Notification Model
+class Notification(BaseModel):
+    notification_id: str
+    user_id: str
+    title: str
+    message: str
+    type: str  # "price_drop", "new_product", "store_update", "system"
+    read: bool = False
+    data: Optional[Dict[str, Any]] = None
+    created_at: datetime
+
+# Price Report Model
+class PriceReportCreate(BaseModel):
+    product_id: str
+    store_id: str
+    reported_price: float
+    location: Optional[str] = None
+
+class PriceReport(PriceReportCreate):
+    report_id: str
+    user_id: str
+    created_at: datetime
+    verified: bool = False
+
+# Availability Report Model
+class AvailabilityReportCreate(BaseModel):
+    product_id: str
+    store_id: str
+    is_available: bool
+
+class AvailabilityReport(AvailabilityReportCreate):
+    report_id: str
+    user_id: str
+    created_at: datetime
+
+# Auth Response
+class AuthResponse(BaseModel):
+    user: User
+    token: str
+    token_type: str = "bearer"
+
+class StoreAuthResponse(BaseModel):
+    store: Store
+    token: str
+    token_type: str = "bearer"
+
+# Stats Models
+class StoreStats(BaseModel):
+    total_products: int = 0
+    total_views: int = 0
+    total_calls: int = 0
+    today_views: int = 0
+    today_calls: int = 0
+    popular_products: List[Dict[str, Any]] = []
+    recent_searches: List[str] = []
+
+# ==================== HELPERS ====================
+
+def hash_password(password: str) -> str:
+    return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+
+def verify_password(password: str, hashed: str) -> bool:
+    return bcrypt.checkpw(password.encode('utf-8'), hashed.encode('utf-8'))
+
+def create_token(user_id: str, role: str) -> str:
+    payload = {
+        "user_id": user_id,
+        "role": role,
+        "exp": datetime.now(timezone.utc) + timedelta(days=JWT_EXPIRATION_DAYS)
+    }
+    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
+
+def decode_token(token: str) -> dict:
+    try:
+        return jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="Token expired")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+async def get_current_user(request: Request) -> Optional[dict]:
+    # Try cookie first
+    session_token = request.cookies.get("session_token")
+    if session_token:
+        session = await db.user_sessions.find_one({"session_token": session_token}, {"_id": 0})
+        if session:
+            expires_at = session.get("expires_at")
+            if isinstance(expires_at, str):
+                expires_at = datetime.fromisoformat(expires_at)
+            if expires_at.tzinfo is None:
+                expires_at = expires_at.replace(tzinfo=timezone.utc)
+            if expires_at > datetime.now(timezone.utc):
+                user = await db.users.find_one({"user_id": session["user_id"]}, {"_id": 0})
+                if user:
+                    return user
+    
+    # Try Authorization header
+    auth_header = request.headers.get("Authorization")
+    if auth_header and auth_header.startswith("Bearer "):
+        token = auth_header.split(" ")[1]
+        try:
+            payload = decode_token(token)
+            user = await db.users.find_one({"user_id": payload["user_id"]}, {"_id": 0})
+            if user:
+                return user
+        except:
+            pass
+    
+    return None
+
+async def require_user(request: Request) -> dict:
+    user = await get_current_user(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    return user
+
+async def require_store(request: Request) -> dict:
+    user = await get_current_user(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    if user.get("role") != UserRole.STORE:
+        raise HTTPException(status_code=403, detail="Store access required")
+    
+    store = await db.stores.find_one({"owner_id": user["user_id"]}, {"_id": 0})
+    if not store:
+        raise HTTPException(status_code=404, detail="Store not found")
+    return store
+
+async def require_admin(request: Request) -> dict:
+    user = await get_current_user(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    if user.get("role") != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Admin access required")
+    return user
+
+# ==================== AUTH ENDPOINTS ====================
+
+@api_router.post("/auth/register", response_model=AuthResponse)
+async def register_user(data: UserCreate):
+    """Register a new buyer user with email/password"""
+    existing = await db.users.find_one({"email": data.email}, {"_id": 0})
+    if existing:
+        raise HTTPException(status_code=400, detail="Email already registered")
+    
+    user_id = f"user_{uuid.uuid4().hex[:12]}"
+    now = datetime.now(timezone.utc)
+    
+    user_doc = {
+        "user_id": user_id,
+        "email": data.email,
+        "name": data.name,
+        "phone": data.phone,
+        "password_hash": hash_password(data.password),
+        "role": UserRole.BUYER,
+        "created_at": now,
+        "updated_at": now
+    }
+    
+    await db.users.insert_one(user_doc)
+    
+    token = create_token(user_id, UserRole.BUYER)
+    
+    user_response = User(
+        user_id=user_id,
+        email=data.email,
+        name=data.name,
+        phone=data.phone,
+        role=UserRole.BUYER,
+        created_at=now
+    )
+    
+    return AuthResponse(user=user_response, token=token)
+
+@api_router.post("/auth/login", response_model=AuthResponse)
+async def login_user(data: UserLogin, response: Response):
+    """Login with email/password"""
+    user = await db.users.find_one({"email": data.email}, {"_id": 0})
+    if not user or not verify_password(data.password, user.get("password_hash", "")):
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    
+    token = create_token(user["user_id"], user.get("role", UserRole.BUYER))
+    
+    # Also create session for cookie-based auth
+    session_token = f"session_{uuid.uuid4().hex}"
+    expires_at = datetime.now(timezone.utc) + timedelta(days=JWT_EXPIRATION_DAYS)
+    
+    await db.user_sessions.insert_one({
+        "user_id": user["user_id"],
+        "session_token": session_token,
+        "expires_at": expires_at,
+        "created_at": datetime.now(timezone.utc)
+    })
+    
+    response.set_cookie(
+        key="session_token",
+        value=session_token,
+        httponly=True,
+        secure=True,
+        samesite="none",
+        path="/",
+        max_age=JWT_EXPIRATION_DAYS * 24 * 60 * 60
+    )
+    
+    user_response = User(
+        user_id=user["user_id"],
+        email=user["email"],
+        name=user["name"],
+        phone=user.get("phone"),
+        city=user.get("city"),
+        district=user.get("district"),
+        picture=user.get("picture"),
+        role=user.get("role", UserRole.BUYER),
+        created_at=user["created_at"]
+    )
+    
+    return AuthResponse(user=user_response, token=token)
+
+@api_router.post("/auth/google/session")
+async def google_oauth_session(request: Request, response: Response):
+    """Exchange Google OAuth session_id for user session"""
+    # REMINDER: DO NOT HARDCODE THE URL, OR ADD ANY FALLBACKS OR REDIRECT URLS, THIS BREAKS THE AUTH
+    body = await request.json()
+    session_id = body.get("session_id")
+    
+    if not session_id:
+        raise HTTPException(status_code=400, detail="session_id required")
+    
+    # Exchange session_id with Emergent Auth
+    async with httpx.AsyncClient() as client:
+        resp = await client.get(
+            "https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data",
+            headers={"X-Session-ID": session_id}
+        )
+        
+        if resp.status_code != 200:
+            raise HTTPException(status_code=401, detail="Invalid session")
+        
+        oauth_data = resp.json()
+    
+    email = oauth_data.get("email")
+    name = oauth_data.get("name")
+    picture = oauth_data.get("picture")
+    
+    # Check if user exists
+    existing_user = await db.users.find_one({"email": email}, {"_id": 0})
+    
+    if existing_user:
+        user_id = existing_user["user_id"]
+        role = existing_user.get("role", UserRole.BUYER)
+        # Update user info
+        await db.users.update_one(
+            {"user_id": user_id},
+            {"$set": {"name": name, "picture": picture, "updated_at": datetime.now(timezone.utc)}}
+        )
+    else:
+        # Create new user
+        user_id = f"user_{uuid.uuid4().hex[:12]}"
+        role = UserRole.BUYER
+        now = datetime.now(timezone.utc)
+        
+        await db.users.insert_one({
+            "user_id": user_id,
+            "email": email,
+            "name": name,
+            "picture": picture,
+            "role": role,
+            "created_at": now,
+            "updated_at": now
+        })
+    
+    # Create session
+    session_token = f"session_{uuid.uuid4().hex}"
+    expires_at = datetime.now(timezone.utc) + timedelta(days=JWT_EXPIRATION_DAYS)
+    
+    await db.user_sessions.insert_one({
+        "user_id": user_id,
+        "session_token": session_token,
+        "expires_at": expires_at,
+        "created_at": datetime.now(timezone.utc)
+    })
+    
+    response.set_cookie(
+        key="session_token",
+        value=session_token,
+        httponly=True,
+        secure=True,
+        samesite="none",
+        path="/",
+        max_age=JWT_EXPIRATION_DAYS * 24 * 60 * 60
+    )
+    
+    user = await db.users.find_one({"user_id": user_id}, {"_id": 0})
+    token = create_token(user_id, role)
+    
+    return {
+        "user": User(**{k: v for k, v in user.items() if k != "password_hash"}),
+        "token": token,
+        "session_token": session_token
+    }
+
+@api_router.get("/auth/me")
+async def get_current_user_info(request: Request):
+    """Get current authenticated user"""
+    user = await get_current_user(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    
+    return User(**{k: v for k, v in user.items() if k != "password_hash"})
+
+@api_router.post("/auth/logout")
+async def logout(request: Request, response: Response):
+    """Logout user"""
+    session_token = request.cookies.get("session_token")
+    if session_token:
+        await db.user_sessions.delete_one({"session_token": session_token})
+    
+    response.delete_cookie(key="session_token", path="/")
+    return {"message": "Logged out successfully"}
+
+@api_router.put("/auth/profile")
+async def update_profile(data: UserUpdate, request: Request):
+    """Update user profile"""
+    user = await require_user(request)
+    
+    update_data = {k: v for k, v in data.dict().items() if v is not None}
+    update_data["updated_at"] = datetime.now(timezone.utc)
+    
+    await db.users.update_one(
+        {"user_id": user["user_id"]},
+        {"$set": update_data}
+    )
+    
+    updated_user = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    return User(**{k: v for k, v in updated_user.items() if k != "password_hash"})
+
+# ==================== STORE AUTH ====================
+
+@api_router.post("/stores/register", response_model=StoreAuthResponse)
+async def register_store(data: StoreCreate, response: Response):
+    """Register a new store"""
+    existing_email = await db.users.find_one({"email": data.email}, {"_id": 0})
+    if existing_email:
+        raise HTTPException(status_code=400, detail="Email already registered")
+    
+    user_id = f"user_{uuid.uuid4().hex[:12]}"
+    store_id = f"store_{uuid.uuid4().hex[:12]}"
+    now = datetime.now(timezone.utc)
+    
+    # Create store owner user
+    user_doc = {
+        "user_id": user_id,
+        "email": data.email,
+        "name": data.name,
+        "phone": data.phone,
+        "password_hash": hash_password(data.password),
+        "role": UserRole.STORE,
+        "created_at": now
+    }
+    await db.users.insert_one(user_doc)
+    
+    # Create store
+    store_doc = {
+        "store_id": store_id,
+        "owner_id": user_id,
+        "name": data.name,
+        "description": data.description,
+        "address": data.address.dict(),
+        "phone": data.phone,
+        "email": data.email,
+        "website": data.website,
+        "working_hours": data.working_hours.dict() if data.working_hours else None,
+        "payment_methods": [pm.value for pm in data.payment_methods],
+        "has_delivery": data.has_delivery,
+        "delivery_radius": data.delivery_radius,
+        "categories": data.categories,
+        "photos": data.photos,
+        "inn": data.inn,
+        "ogrn": data.ogrn,
+        "status": StoreStatus.PENDING,
+        "rating": 0.0,
+        "reviews_count": 0,
+        "views_count": 0,
+        "calls_count": 0,
+        "created_at": now
+    }
+    await db.stores.insert_one(store_doc)
+    
+    token = create_token(user_id, UserRole.STORE)
+    
+    # Create session
+    session_token = f"session_{uuid.uuid4().hex}"
+    expires_at = datetime.now(timezone.utc) + timedelta(days=JWT_EXPIRATION_DAYS)
+    
+    await db.user_sessions.insert_one({
+        "user_id": user_id,
+        "session_token": session_token,
+        "expires_at": expires_at,
+        "created_at": now
+    })
+    
+    response.set_cookie(
+        key="session_token",
+        value=session_token,
+        httponly=True,
+        secure=True,
+        samesite="none",
+        path="/",
+        max_age=JWT_EXPIRATION_DAYS * 24 * 60 * 60
+    )
+    
+    store_response = Store(
+        store_id=store_id,
+        owner_id=user_id,
+        name=data.name,
+        description=data.description,
+        address=data.address,
+        phone=data.phone,
+        email=data.email,
+        website=data.website,
+        working_hours=data.working_hours,
+        payment_methods=data.payment_methods,
+        has_delivery=data.has_delivery,
+        delivery_radius=data.delivery_radius,
+        categories=data.categories,
+        photos=data.photos,
+        status=StoreStatus.PENDING,
+        created_at=now
+    )
+    
+    return StoreAuthResponse(store=store_response, token=token)
+
+# ==================== CATEGORIES ====================
+
+@api_router.get("/categories", response_model=List[Category])
+async def get_categories():
+    """Get all categories"""
+    categories = await db.categories.find({}, {"_id": 0}).to_list(100)
+    return [Category(**cat) for cat in categories]
+
+@api_router.post("/categories", response_model=Category)
+async def create_category(data: CategoryCreate, request: Request):
+    """Create a new category (admin only)"""
+    user = await get_current_user(request)
+    if not user or user.get("role") != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    category_id = f"cat_{uuid.uuid4().hex[:8]}"
+    now = datetime.now(timezone.utc)
+    
+    cat_doc = {
+        "category_id": category_id,
+        **data.dict(),
+        "created_at": now
+    }
+    await db.categories.insert_one(cat_doc)
+    
+    return Category(**cat_doc)
+
+@api_router.put("/categories/{category_id}", response_model=Category)
+async def update_category(category_id: str, data: CategoryCreate, request: Request):
+    """Update category (admin only)"""
+    await require_admin(request)
+    
+    result = await db.categories.update_one(
+        {"category_id": category_id},
+        {"$set": data.dict()}
+    )
+    
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Category not found")
+    
+    cat = await db.categories.find_one({"category_id": category_id}, {"_id": 0})
+    return Category(**cat)
+
+@api_router.delete("/categories/{category_id}")
+async def delete_category(category_id: str, request: Request):
+    """Delete category (admin only)"""
+    await require_admin(request)
+    
+    result = await db.categories.delete_one({"category_id": category_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Category not found")
+    
+    return {"message": "Category deleted"}
+
+# ==================== PRODUCTS ====================
+
+@api_router.get("/products", response_model=List[Product])
+async def get_products(
+    category_id: Optional[str] = None,
+    store_id: Optional[str] = None,
+    search: Optional[str] = None,
+    min_price: Optional[float] = None,
+    max_price: Optional[float] = None,
+    status: Optional[ProductStatus] = None,
+    sort_by: Optional[str] = "created_at",
+    sort_order: Optional[str] = "desc",
+    limit: int = Query(default=50, le=100),
+    offset: int = 0
+):
+    """Get products with filters"""
+    query = {}
+    
+    if category_id:
+        query["category_id"] = category_id
+    if store_id:
+        query["store_id"] = store_id
+    if status:
+        query["status"] = status
+    if min_price is not None:
+        query["price"] = {"$gte": min_price}
+    if max_price is not None:
+        query.setdefault("price", {})["$lte"] = max_price
+    if search:
+        query["$or"] = [
+            {"name": {"$regex": search, "$options": "i"}},
+            {"description": {"$regex": search, "$options": "i"}},
+            {"brand": {"$regex": search, "$options": "i"}}
+        ]
+    
+    sort_dir = -1 if sort_order == "desc" else 1
+    
+    products = await db.products.find(query, {"_id": 0}).sort(sort_by, sort_dir).skip(offset).limit(limit).to_list(limit)
+    
+    # Add store names
+    for product in products:
+        store = await db.stores.find_one({"store_id": product["store_id"]}, {"_id": 0, "name": 1})
+        if store:
+            product["store_name"] = store["name"]
+    
+    return [Product(**p) for p in products]
+
+@api_router.get("/products/search")
+async def search_products(
+    q: str,
+    category_id: Optional[str] = None,
+    min_price: Optional[float] = None,
+    max_price: Optional[float] = None,
+    has_delivery: Optional[bool] = None,
+    is_open_now: Optional[bool] = None,
+    sort_by: Optional[str] = "price",  # price, distance, popularity
+    limit: int = Query(default=50, le=100),
+    offset: int = 0,
+    request: Request = None
+):
+    """Search products and group by product name"""
+    # Save search to history if user is logged in
+    user = await get_current_user(request)
+    if user:
+        await db.search_history.insert_one({
+            "history_id": f"hist_{uuid.uuid4().hex[:12]}",
+            "user_id": user["user_id"],
+            "query": q,
+            "created_at": datetime.now(timezone.utc)
+        })
+    
+    # Build query
+    query = {
+        "$or": [
+            {"name": {"$regex": q, "$options": "i"}},
+            {"description": {"$regex": q, "$options": "i"}},
+            {"brand": {"$regex": q, "$options": "i"}}
+        ]
+    }
+    
+    if category_id:
+        query["category_id"] = category_id
+    if min_price is not None:
+        query["price"] = {"$gte": min_price}
+    if max_price is not None:
+        query.setdefault("price", {})["$lte"] = max_price
+    
+    # Get products
+    products = await db.products.find(query, {"_id": 0}).to_list(500)
+    
+    # Filter by store criteria
+    if has_delivery is not None or is_open_now is not None:
+        store_ids = list(set(p["store_id"] for p in products))
+        store_query = {"store_id": {"$in": store_ids}, "status": StoreStatus.VERIFIED}
+        if has_delivery:
+            store_query["has_delivery"] = True
+        
+        valid_stores = await db.stores.find(store_query, {"_id": 0, "store_id": 1}).to_list(500)
+        valid_store_ids = set(s["store_id"] for s in valid_stores)
+        products = [p for p in products if p["store_id"] in valid_store_ids]
+    
+    # Group by product name (normalized)
+    grouped = {}
+    for product in products:
+        # Normalize name for grouping
+        normalized_name = product["name"].lower().strip()
+        
+        if normalized_name not in grouped:
+            grouped[normalized_name] = {
+                "name": product["name"],
+                "description": product.get("description"),
+                "category_id": product["category_id"],
+                "brand": product.get("brand"),
+                "photo": product["photos"][0] if product.get("photos") else None,
+                "products": [],
+                "min_price": product["price"],
+                "max_price": product["price"]
+            }
+        
+        grouped[normalized_name]["products"].append(product)
+        grouped[normalized_name]["min_price"] = min(grouped[normalized_name]["min_price"], product["price"])
+        grouped[normalized_name]["max_price"] = max(grouped[normalized_name]["max_price"], product["price"])
+    
+    # Convert to list and add stores count
+    results = []
+    for name, data in grouped.items():
+        results.append(SearchResult(
+            product_id=data["products"][0]["product_id"],
+            name=data["name"],
+            description=data.get("description"),
+            category_id=data["category_id"],
+            min_price=data["min_price"],
+            max_price=data["max_price"],
+            stores_count=len(set(p["store_id"] for p in data["products"])),
+            photo=data.get("photo"),
+            brand=data.get("brand")
+        ))
+    
+    # Sort
+    if sort_by == "price":
+        results.sort(key=lambda x: x.min_price)
+    elif sort_by == "popularity":
+        results.sort(key=lambda x: x.stores_count, reverse=True)
+    
+    # Paginate
+    return results[offset:offset + limit]
+
+@api_router.get("/products/trending")
+async def get_trending_products(limit: int = 10):
+    """Get trending/most searched products"""
+    # Get most common search terms
+    pipeline = [
+        {"$group": {"_id": "$query", "count": {"$sum": 1}}},
+        {"$sort": {"count": -1}},
+        {"$limit": limit}
+    ]
+    trending = await db.search_history.aggregate(pipeline).to_list(limit)
+    return [{"query": t["_id"], "count": t["count"]} for t in trending if t["_id"]]
+
+@api_router.get("/products/recent")
+async def get_recent_products(limit: int = 20):
+    """Get recently added products"""
+    products = await db.products.find(
+        {"status": {"$in": [ProductStatus.IN_STOCK, ProductStatus.LOW_STOCK]}},
+        {"_id": 0}
+    ).sort("created_at", -1).limit(limit).to_list(limit)
+    
+    # Add store names
+    for product in products:
+        store = await db.stores.find_one({"store_id": product["store_id"]}, {"_id": 0, "name": 1})
+        if store:
+            product["store_name"] = store["name"]
+    
+    return [Product(**p) for p in products]
+
+@api_router.get("/products/{product_id}")
+async def get_product(product_id: str):
+    """Get product details with all stores that have it"""
+    product = await db.products.find_one({"product_id": product_id}, {"_id": 0})
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
+    
+    # Increment views
+    await db.products.update_one(
+        {"product_id": product_id},
+        {"$inc": {"views_count": 1}}
+    )
+    
+    # Find same product in other stores (by name)
+    similar_products = await db.products.find(
+        {
+            "name": {"$regex": f"^{product['name']}$", "$options": "i"},
+            "status": {"$in": [ProductStatus.IN_STOCK, ProductStatus.LOW_STOCK, ProductStatus.ON_ORDER]}
+        },
+        {"_id": 0}
+    ).to_list(50)
+    
+    # Get store info for each product
+    stores_with_product = []
+    for p in similar_products:
+        store = await db.stores.find_one(
+            {"store_id": p["store_id"], "status": StoreStatus.VERIFIED},
+            {"_id": 0}
+        )
+        if store:
+            stores_with_product.append(ProductInStore(
+                store_id=store["store_id"],
+                store_name=store["name"],
+                store_address=StoreAddress(**store["address"]),
+                store_phone=store["phone"],
+                store_rating=store.get("rating", 0),
+                price=p["price"],
+                status=p["status"],
+                quantity_text=p.get("quantity_text"),
+                updated_at=p.get("updated_at"),
+                has_delivery=store.get("has_delivery", False)
+            ))
+    
+    # Get store name for main product
+    store = await db.stores.find_one({"store_id": product["store_id"]}, {"_id": 0, "name": 1})
+    product["store_name"] = store["name"] if store else None
+    
+    return {
+        "product": Product(**product),
+        "stores": stores_with_product
+    }
+
+@api_router.post("/products", response_model=Product)
+async def create_product(data: ProductCreate, request: Request):
+    """Create a new product (store only)"""
+    store = await require_store(request)
+    
+    product_id = f"prod_{uuid.uuid4().hex[:12]}"
+    now = datetime.now(timezone.utc)
+    
+    product_doc = {
+        "product_id": product_id,
+        "store_id": store["store_id"],
+        **data.dict(),
+        "views_count": 0,
+        "likes_count": 0,
+        "created_at": now,
+        "updated_at": now
+    }
+    
+    await db.products.insert_one(product_doc)
+    product_doc["store_name"] = store["name"]
+    
+    return Product(**product_doc)
+
+@api_router.put("/products/{product_id}", response_model=Product)
+async def update_product(product_id: str, data: ProductUpdate, request: Request):
+    """Update a product (store only)"""
+    store = await require_store(request)
+    
+    product = await db.products.find_one(
+        {"product_id": product_id, "store_id": store["store_id"]},
+        {"_id": 0}
+    )
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
+    
+    update_data = {k: v for k, v in data.dict().items() if v is not None}
+    update_data["updated_at"] = datetime.now(timezone.utc)
+    
+    await db.products.update_one(
+        {"product_id": product_id},
+        {"$set": update_data}
+    )
+    
+    updated = await db.products.find_one({"product_id": product_id}, {"_id": 0})
+    updated["store_name"] = store["name"]
+    return Product(**updated)
+
+@api_router.delete("/products/{product_id}")
+async def delete_product(product_id: str, request: Request):
+    """Delete a product (store only)"""
+    store = await require_store(request)
+    
+    result = await db.products.delete_one({
+        "product_id": product_id,
+        "store_id": store["store_id"]
+    })
+    
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Product not found")
+    
+    return {"message": "Product deleted"}
+
+@api_router.post("/products/{product_id}/like")
+async def like_product(product_id: str, request: Request):
+    """Like a product"""
+    user = await require_user(request)
+    
+    # Check if already liked
+    existing = await db.product_likes.find_one({
+        "user_id": user["user_id"],
+        "product_id": product_id
+    })
+    
+    if existing:
+        # Unlike
+        await db.product_likes.delete_one({"_id": existing["_id"]})
+        await db.products.update_one({"product_id": product_id}, {"$inc": {"likes_count": -1}})
+        return {"liked": False}
+    else:
+        # Like
+        await db.product_likes.insert_one({
+            "user_id": user["user_id"],
+            "product_id": product_id,
+            "created_at": datetime.now(timezone.utc)
+        })
+        await db.products.update_one({"product_id": product_id}, {"$inc": {"likes_count": 1}})
+        return {"liked": True}
+
+# ==================== STORES ====================
+
+@api_router.get("/stores", response_model=List[Store])
+async def get_stores(
+    category: Optional[str] = None,
+    has_delivery: Optional[bool] = None,
+    verified_only: bool = True,
+    search: Optional[str] = None,
+    limit: int = Query(default=50, le=100),
+    offset: int = 0
+):
+    """Get stores with filters"""
+    query = {}
+    
+    if verified_only:
+        query["status"] = StoreStatus.VERIFIED
+    if category:
+        query["categories"] = category
+    if has_delivery is not None:
+        query["has_delivery"] = has_delivery
+    if search:
+        query["$or"] = [
+            {"name": {"$regex": search, "$options": "i"}},
+            {"description": {"$regex": search, "$options": "i"}}
+        ]
+    
+    stores = await db.stores.find(query, {"_id": 0}).skip(offset).limit(limit).to_list(limit)
+    return [Store(**s) for s in stores]
+
+@api_router.get("/stores/my")
+async def get_my_store(request: Request):
+    """Get current user's store"""
+    store = await require_store(request)
+    return Store(**store)
+
+@api_router.get("/stores/{store_id}")
+async def get_store(store_id: str):
+    """Get store details"""
+    store = await db.stores.find_one({"store_id": store_id}, {"_id": 0})
+    if not store:
+        raise HTTPException(status_code=404, detail="Store not found")
+    
+    # Increment views
+    await db.stores.update_one({"store_id": store_id}, {"$inc": {"views_count": 1}})
+    
+    # Get products count
+    products_count = await db.products.count_documents({"store_id": store_id})
+    
+    return {
+        "store": Store(**store),
+        "products_count": products_count
+    }
+
+@api_router.put("/stores/my", response_model=Store)
+async def update_my_store(data: StoreUpdate, request: Request):
+    """Update current user's store"""
+    store = await require_store(request)
+    
+    update_data = {}
+    for k, v in data.dict().items():
+        if v is not None:
+            if k == "address" and v:
+                update_data["address"] = v
+            elif k == "working_hours" and v:
+                update_data["working_hours"] = v
+            elif k == "payment_methods" and v:
+                update_data["payment_methods"] = [pm.value if hasattr(pm, 'value') else pm for pm in v]
+            else:
+                update_data[k] = v
+    
+    update_data["updated_at"] = datetime.now(timezone.utc)
+    
+    await db.stores.update_one(
+        {"store_id": store["store_id"]},
+        {"$set": update_data}
+    )
+    
+    updated = await db.stores.find_one({"store_id": store["store_id"]}, {"_id": 0})
+    return Store(**updated)
+
+@api_router.get("/stores/{store_id}/products", response_model=List[Product])
+async def get_store_products(
+    store_id: str,
+    category_id: Optional[str] = None,
+    status: Optional[ProductStatus] = None,
+    limit: int = Query(default=50, le=100),
+    offset: int = 0
+):
+    """Get products of a specific store"""
+    query = {"store_id": store_id}
+    if category_id:
+        query["category_id"] = category_id
+    if status:
+        query["status"] = status
+    
+    products = await db.products.find(query, {"_id": 0}).skip(offset).limit(limit).to_list(limit)
+    
+    # Get store name
+    store = await db.stores.find_one({"store_id": store_id}, {"_id": 0, "name": 1})
+    store_name = store["name"] if store else None
+    
+    for p in products:
+        p["store_name"] = store_name
+    
+    return [Product(**p) for p in products]
+
+@api_router.post("/stores/{store_id}/call")
+async def record_store_call(store_id: str):
+    """Record a call to store (when user clicks phone number)"""
+    await db.stores.update_one({"store_id": store_id}, {"$inc": {"calls_count": 1}})
+    return {"message": "Call recorded"}
+
+# ==================== FAVORITES ====================
+
+@api_router.get("/favorites")
+async def get_favorites(request: Request):
+    """Get user's favorites"""
+    user = await require_user(request)
+    
+    favorites = await db.favorites.find(
+        {"user_id": user["user_id"]},
+        {"_id": 0}
+    ).to_list(100)
+    
+    result = {"products": [], "stores": []}
+    
+    for fav in favorites:
+        if fav["item_type"] == "product":
+            product = await db.products.find_one({"product_id": fav["item_id"]}, {"_id": 0})
+            if product:
+                store = await db.stores.find_one({"store_id": product["store_id"]}, {"_id": 0, "name": 1})
+                product["store_name"] = store["name"] if store else None
+                result["products"].append(Product(**product))
+        elif fav["item_type"] == "store":
+            store = await db.stores.find_one({"store_id": fav["item_id"]}, {"_id": 0})
+            if store:
+                result["stores"].append(Store(**store))
+    
+    return result
+
+@api_router.post("/favorites")
+async def add_favorite(data: FavoriteCreate, request: Request):
+    """Add item to favorites"""
+    user = await require_user(request)
+    
+    existing = await db.favorites.find_one({
+        "user_id": user["user_id"],
+        "item_id": data.item_id,
+        "item_type": data.item_type
+    })
+    
+    if existing:
+        return {"message": "Already in favorites", "favorite_id": existing["favorite_id"]}
+    
+    favorite_id = f"fav_{uuid.uuid4().hex[:12]}"
+    
+    await db.favorites.insert_one({
+        "favorite_id": favorite_id,
+        "user_id": user["user_id"],
+        "item_id": data.item_id,
+        "item_type": data.item_type,
+        "created_at": datetime.now(timezone.utc)
+    })
+    
+    return {"message": "Added to favorites", "favorite_id": favorite_id}
+
+@api_router.delete("/favorites/{item_type}/{item_id}")
+async def remove_favorite(item_type: str, item_id: str, request: Request):
+    """Remove item from favorites"""
+    user = await require_user(request)
+    
+    result = await db.favorites.delete_one({
+        "user_id": user["user_id"],
+        "item_id": item_id,
+        "item_type": item_type
+    })
+    
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Favorite not found")
+    
+    return {"message": "Removed from favorites"}
+
+# ==================== SUBSCRIPTIONS ====================
+
+@api_router.get("/subscriptions", response_model=List[Subscription])
+async def get_subscriptions(request: Request):
+    """Get user's subscriptions"""
+    user = await require_user(request)
+    
+    subs = await db.subscriptions.find(
+        {"user_id": user["user_id"]},
+        {"_id": 0}
+    ).to_list(100)
+    
+    return [Subscription(**s) for s in subs]
+
+@api_router.post("/subscriptions", response_model=Subscription)
+async def create_subscription(data: SubscriptionCreate, request: Request):
+    """Subscribe to product alerts"""
+    user = await require_user(request)
+    
+    sub_id = f"sub_{uuid.uuid4().hex[:12]}"
+    now = datetime.now(timezone.utc)
+    
+    sub_doc = {
+        "subscription_id": sub_id,
+        "user_id": user["user_id"],
+        **data.dict(),
+        "created_at": now
+    }
+    
+    await db.subscriptions.insert_one(sub_doc)
+    return Subscription(**sub_doc)
+
+@api_router.delete("/subscriptions/{subscription_id}")
+async def delete_subscription(subscription_id: str, request: Request):
+    """Delete subscription"""
+    user = await require_user(request)
+    
+    result = await db.subscriptions.delete_one({
+        "subscription_id": subscription_id,
+        "user_id": user["user_id"]
+    })
+    
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Subscription not found")
+    
+    return {"message": "Subscription deleted"}
+
+# ==================== REVIEWS ====================
+
+@api_router.get("/stores/{store_id}/reviews", response_model=List[Review])
+async def get_store_reviews(store_id: str, limit: int = 20, offset: int = 0):
+    """Get reviews for a store"""
+    reviews = await db.reviews.find(
+        {"store_id": store_id},
+        {"_id": 0}
+    ).sort("created_at", -1).skip(offset).limit(limit).to_list(limit)
+    
+    return [Review(**r) for r in reviews]
+
+@api_router.post("/reviews", response_model=Review)
+async def create_review(data: ReviewCreate, request: Request):
+    """Create a review for a store"""
+    user = await require_user(request)
+    
+    # Check if store exists
+    store = await db.stores.find_one({"store_id": data.store_id}, {"_id": 0})
+    if not store:
+        raise HTTPException(status_code=404, detail="Store not found")
+    
+    review_id = f"rev_{uuid.uuid4().hex[:12]}"
+    now = datetime.now(timezone.utc)
+    
+    review_doc = {
+        "review_id": review_id,
+        "user_id": user["user_id"],
+        "user_name": user["name"],
+        "store_id": data.store_id,
+        "rating": data.rating,
+        "text": data.text,
+        "photos": data.photos,
+        "created_at": now,
+        "is_verified_purchase": False
+    }
+    
+    await db.reviews.insert_one(review_doc)
+    
+    # Update store rating
+    all_reviews = await db.reviews.find({"store_id": data.store_id}, {"_id": 0, "rating": 1}).to_list(1000)
+    avg_rating = sum(r["rating"] for r in all_reviews) / len(all_reviews)
+    
+    await db.stores.update_one(
+        {"store_id": data.store_id},
+        {"$set": {"rating": round(avg_rating, 1), "reviews_count": len(all_reviews)}}
+    )
+    
+    return Review(**review_doc)
+
+@api_router.get("/reviews/my", response_model=List[Review])
+async def get_my_reviews(request: Request):
+    """Get current user's reviews"""
+    user = await require_user(request)
+    
+    reviews = await db.reviews.find(
+        {"user_id": user["user_id"]},
+        {"_id": 0}
+    ).sort("created_at", -1).to_list(100)
+    
+    return [Review(**r) for r in reviews]
+
+# ==================== SEARCH HISTORY ====================
+
+@api_router.get("/search-history")
+async def get_search_history(request: Request, limit: int = 20):
+    """Get user's search history"""
+    user = await require_user(request)
+    
+    history = await db.search_history.find(
+        {"user_id": user["user_id"]},
+        {"_id": 0}
+    ).sort("created_at", -1).limit(limit).to_list(limit)
+    
+    return history
+
+@api_router.delete("/search-history")
+async def clear_search_history(request: Request):
+    """Clear user's search history"""
+    user = await require_user(request)
+    
+    await db.search_history.delete_many({"user_id": user["user_id"]})
+    return {"message": "Search history cleared"}
+
+# ==================== NOTIFICATIONS ====================
+
+@api_router.get("/notifications", response_model=List[Notification])
+async def get_notifications(request: Request, unread_only: bool = False, limit: int = 50):
+    """Get user's notifications"""
+    user = await require_user(request)
+    
+    query = {"user_id": user["user_id"]}
+    if unread_only:
+        query["read"] = False
+    
+    notifications = await db.notifications.find(query, {"_id": 0}).sort("created_at", -1).limit(limit).to_list(limit)
+    
+    return [Notification(**n) for n in notifications]
+
+@api_router.put("/notifications/{notification_id}/read")
+async def mark_notification_read(notification_id: str, request: Request):
+    """Mark notification as read"""
+    user = await require_user(request)
+    
+    await db.notifications.update_one(
+        {"notification_id": notification_id, "user_id": user["user_id"]},
+        {"$set": {"read": True}}
+    )
+    
+    return {"message": "Marked as read"}
+
+@api_router.put("/notifications/read-all")
+async def mark_all_notifications_read(request: Request):
+    """Mark all notifications as read"""
+    user = await require_user(request)
+    
+    await db.notifications.update_many(
+        {"user_id": user["user_id"]},
+        {"$set": {"read": True}}
+    )
+    
+    return {"message": "All marked as read"}
+
+# ==================== PROMOTIONS ====================
+
+@api_router.get("/promotions")
+async def get_active_promotions(category_id: Optional[str] = None, limit: int = 20):
+    """Get active promotions"""
+    now = datetime.now(timezone.utc)
+    
+    query = {
+        "start_date": {"$lte": now},
+        "end_date": {"$gte": now}
+    }
+    
+    promotions = await db.promotions.find(query, {"_id": 0}).limit(limit).to_list(limit)
+    
+    # Get product details
+    result = []
+    for promo in promotions:
+        product = await db.products.find_one({"product_id": promo["product_id"]}, {"_id": 0})
+        if product:
+            if category_id and product["category_id"] != category_id:
+                continue
+            store = await db.stores.find_one({"store_id": promo["store_id"]}, {"_id": 0, "name": 1})
+            result.append({
+                "promotion": Promotion(**promo),
+                "product": Product(**{**product, "store_name": store["name"] if store else None})
+            })
+    
+    return result
+
+@api_router.post("/promotions", response_model=Promotion)
+async def create_promotion(data: PromotionCreate, request: Request):
+    """Create a promotion (store only)"""
+    store = await require_store(request)
+    
+    # Verify product belongs to store
+    product = await db.products.find_one({
+        "product_id": data.product_id,
+        "store_id": store["store_id"]
+    })
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
+    
+    promo_id = f"promo_{uuid.uuid4().hex[:12]}"
+    now = datetime.now(timezone.utc)
+    
+    promo_doc = {
+        "promotion_id": promo_id,
+        "store_id": store["store_id"],
+        **data.dict(),
+        "created_at": now
+    }
+    
+    await db.promotions.insert_one(promo_doc)
+    
+    # Update product promotion status
+    await db.products.update_one(
+        {"product_id": data.product_id},
+        {"$set": {"is_promoted": True, "promotion_type": data.promotion_type}}
+    )
+    
+    return Promotion(**promo_doc)
+
+@api_router.delete("/promotions/{promotion_id}")
+async def delete_promotion(promotion_id: str, request: Request):
+    """Delete a promotion (store only)"""
+    store = await require_store(request)
+    
+    promo = await db.promotions.find_one({
+        "promotion_id": promotion_id,
+        "store_id": store["store_id"]
+    }, {"_id": 0})
+    
+    if not promo:
+        raise HTTPException(status_code=404, detail="Promotion not found")
+    
+    await db.promotions.delete_one({"promotion_id": promotion_id})
+    
+    # Update product promotion status
+    await db.products.update_one(
+        {"product_id": promo["product_id"]},
+        {"$set": {"is_promoted": False, "promotion_type": None}}
+    )
+    
+    return {"message": "Promotion deleted"}
+
+# ==================== PRICE REPORTS ====================
+
+@api_router.post("/price-reports", response_model=PriceReport)
+async def report_lower_price(data: PriceReportCreate, request: Request):
+    """Report a lower price found elsewhere"""
+    user = await require_user(request)
+    
+    report_id = f"price_{uuid.uuid4().hex[:12]}"
+    now = datetime.now(timezone.utc)
+    
+    report_doc = {
+        "report_id": report_id,
+        "user_id": user["user_id"],
+        **data.dict(),
+        "created_at": now,
+        "verified": False
+    }
+    
+    await db.price_reports.insert_one(report_doc)
+    return PriceReport(**report_doc)
+
+# ==================== AVAILABILITY REPORTS ====================
+
+@api_router.post("/availability-reports")
+async def report_availability(data: AvailabilityReportCreate, request: Request):
+    """Report product availability (народный контроль)"""
+    user = await require_user(request)
+    
+    report_id = f"avail_{uuid.uuid4().hex[:12]}"
+    now = datetime.now(timezone.utc)
+    
+    await db.availability_reports.insert_one({
+        "report_id": report_id,
+        "user_id": user["user_id"],
+        **data.dict(),
+        "created_at": now
+    })
+    
+    # Check if 3+ reports say product is unavailable
+    if not data.is_available:
+        reports = await db.availability_reports.find({
+            "product_id": data.product_id,
+            "store_id": data.store_id,
+            "is_available": False,
+            "created_at": {"$gte": now - timedelta(hours=24)}
+        }).to_list(10)
+        
+        if len(reports) >= 3:
+            await db.products.update_one(
+                {"product_id": data.product_id, "store_id": data.store_id},
+                {"$set": {"status": ProductStatus.OUT_OF_STOCK}}
+            )
+            
+            # Notify store
+            store = await db.stores.find_one({"store_id": data.store_id}, {"_id": 0})
+            if store:
+                await db.notifications.insert_one({
+                    "notification_id": f"notif_{uuid.uuid4().hex[:12]}",
+                    "user_id": store["owner_id"],
+                    "title": "Товар отмечен как отсутствующий",
+                    "message": f"Покупатели сообщают, что товар отсутствует в вашем магазине. Пожалуйста, проверьте наличие.",
+                    "type": "system",
+                    "data": {"product_id": data.product_id},
+                    "read": False,
+                    "created_at": now
+                })
+    
+    return {"message": "Report submitted", "report_id": report_id}
+
+# ==================== STORE STATS ====================
+
+@api_router.get("/stores/my/stats", response_model=StoreStats)
+async def get_store_stats(request: Request):
+    """Get store statistics"""
+    store = await require_store(request)
+    
+    today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    
+    # Get counts
+    total_products = await db.products.count_documents({"store_id": store["store_id"]})
+    
+    # Get popular products
+    popular = await db.products.find(
+        {"store_id": store["store_id"]},
+        {"_id": 0}
+    ).sort("views_count", -1).limit(5).to_list(5)
+    
+    # Get recent searches that found this store
+    store_products = await db.products.find(
+        {"store_id": store["store_id"]},
+        {"_id": 0, "name": 1}
+    ).to_list(100)
+    product_names = [p["name"].lower() for p in store_products]
+    
+    return StoreStats(
+        total_products=total_products,
+        total_views=store.get("views_count", 0),
+        total_calls=store.get("calls_count", 0),
+        today_views=0,  # Would need more detailed tracking
+        today_calls=0,
+        popular_products=[{"product_id": p["product_id"], "name": p["name"], "views": p["views_count"]} for p in popular]
+    )
+
+# ==================== ADMIN ENDPOINTS ====================
+
+@api_router.get("/admin/stores/pending", response_model=List[Store])
+async def get_pending_stores(request: Request):
+    """Get pending stores for verification (admin only)"""
+    await require_admin(request)
+    
+    stores = await db.stores.find(
+        {"status": StoreStatus.PENDING},
+        {"_id": 0}
+    ).to_list(100)
+    
+    return [Store(**s) for s in stores]
+
+@api_router.put("/admin/stores/{store_id}/verify")
+async def verify_store(store_id: str, request: Request):
+    """Verify a store (admin only)"""
+    await require_admin(request)
+    
+    result = await db.stores.update_one(
+        {"store_id": store_id},
+        {"$set": {"status": StoreStatus.VERIFIED, "verified_at": datetime.now(timezone.utc)}}
+    )
+    
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Store not found")
+    
+    # Notify store owner
+    store = await db.stores.find_one({"store_id": store_id}, {"_id": 0})
+    if store:
+        await db.notifications.insert_one({
+            "notification_id": f"notif_{uuid.uuid4().hex[:12]}",
+            "user_id": store["owner_id"],
+            "title": "Магазин верифицирован!",
+            "message": "Поздравляем! Ваш магазин прошёл проверку и теперь виден покупателям.",
+            "type": "system",
+            "read": False,
+            "created_at": datetime.now(timezone.utc)
+        })
+    
+    return {"message": "Store verified"}
+
+@api_router.put("/admin/stores/{store_id}/block")
+async def block_store(store_id: str, request: Request):
+    """Block a store (admin only)"""
+    await require_admin(request)
+    
+    result = await db.stores.update_one(
+        {"store_id": store_id},
+        {"$set": {"status": StoreStatus.BLOCKED}}
+    )
+    
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Store not found")
+    
+    return {"message": "Store blocked"}
+
+@api_router.get("/admin/users", response_model=List[User])
+async def get_all_users(request: Request, limit: int = 100, offset: int = 0):
+    """Get all users (admin only)"""
+    await require_admin(request)
+    
+    users = await db.users.find({}, {"_id": 0, "password_hash": 0}).skip(offset).limit(limit).to_list(limit)
+    return [User(**u) for u in users]
+
+@api_router.put("/admin/users/{user_id}/role")
+async def update_user_role(user_id: str, role: UserRole, request: Request):
+    """Update user role (admin only)"""
+    await require_admin(request)
+    
+    result = await db.users.update_one(
+        {"user_id": user_id},
+        {"$set": {"role": role}}
+    )
+    
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    return {"message": f"User role updated to {role}"}
+
+# ==================== WISHLIST ГОРОДА ====================
+
+@api_router.get("/wishlist")
+async def get_city_wishlist(limit: int = 20):
+    """Get most searched items without results (wishlist города)"""
+    # This would require tracking searches with no results
+    # For now, return trending searches
+    pipeline = [
+        {"$group": {"_id": "$query", "count": {"$sum": 1}}},
+        {"$sort": {"count": -1}},
+        {"$limit": limit}
+    ]
+    trending = await db.search_history.aggregate(pipeline).to_list(limit)
+    return [{"query": t["_id"], "count": t["count"]} for t in trending if t["_id"]]
+
+# ==================== HEALTH CHECK ====================
+
+@api_router.get("/health")
+async def health_check():
+    """Health check endpoint"""
+    return {"status": "healthy", "timestamp": datetime.now(timezone.utc).isoformat()}
+
+# Include router
+app.include_router(api_router)
+
+# CORS
+app.add_middleware(
+    CORSMiddleware,
+    allow_credentials=True,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+@app.on_event("startup")
+async def startup_event():
+    """Initialize database with default categories and admin user"""
+    # Create indexes
+    await db.users.create_index("email", unique=True)
+    await db.users.create_index("user_id", unique=True)
+    await db.stores.create_index("store_id", unique=True)
+    await db.products.create_index("product_id", unique=True)
+    await db.products.create_index([("name", "text"), ("description", "text")])
+    await db.categories.create_index("category_id", unique=True)
+    
+    # Create default admin if not exists
+    admin = await db.users.find_one({"role": UserRole.ADMIN}, {"_id": 0})
+    if not admin:
+        admin_id = f"user_{uuid.uuid4().hex[:12]}"
+        await db.users.insert_one({
+            "user_id": admin_id,
+            "email": "admin@nameste.ru",
+            "name": "Admin",
+            "password_hash": hash_password("admin123"),
+            "role": UserRole.ADMIN,
+            "created_at": datetime.now(timezone.utc)
+        })
+        logger.info("Default admin created: admin@nameste.ru / admin123")
+    
+    # Create default categories
+    categories_count = await db.categories.count_documents({})
+    if categories_count == 0:
+        default_categories = [
+            {"name": "Авто", "icon": "car", "slug": "auto", "synonyms": ["автозапчасти", "машина", "автомобиль"]},
+            {"name": "Стройка", "icon": "hammer", "slug": "construction", "synonyms": ["строительство", "ремонт", "стройматериалы"]},
+            {"name": "Зоотовары", "icon": "paw", "slug": "pets", "synonyms": ["животные", "корм", "питомцы"]},
+            {"name": "Мебель", "icon": "bed", "slug": "furniture", "synonyms": ["диван", "стол", "шкаф", "кровать"]},
+            {"name": "Подарки", "icon": "gift", "slug": "gifts", "synonyms": ["сувениры", "презенты"]},
+            {"name": "Электроника", "icon": "tv", "slug": "electronics", "synonyms": ["техника", "гаджеты", "телефон"]},
+            {"name": "Одежда", "icon": "shirt", "slug": "clothing", "synonyms": ["обувь", "аксессуары"]},
+            {"name": "Продукты", "icon": "cart", "slug": "food", "synonyms": ["еда", "напитки", "бакалея"]},
+            {"name": "Спорт", "icon": "football", "slug": "sports", "synonyms": ["фитнес", "тренировки"]},
+            {"name": "Красота", "icon": "flower", "slug": "beauty", "synonyms": ["косметика", "уход"]},
+        ]
+        
+        for cat in default_categories:
+            cat["category_id"] = f"cat_{uuid.uuid4().hex[:8]}"
+            cat["created_at"] = datetime.now(timezone.utc)
+            await db.categories.insert_one(cat)
+        
+        logger.info(f"Created {len(default_categories)} default categories")
+
+@app.on_event("shutdown")
+async def shutdown_db_client():
+    client.close()
