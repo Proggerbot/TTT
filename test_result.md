@@ -319,10 +319,55 @@ frontend:
         agent: "main"
         comment: "Shows all categories with icons"
 
+  - task: "Store Panel - Edit Product"
+    implemented: true
+    working: true
+    file: "/app/frontend/app/store-panel/edit-product.tsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "New screen created - loads existing product data, allows editing all fields (name, description, price, category, status, photos), and saving/deleting"
+      - working: true
+        agent: "testing"
+        comment: "✅ BACKEND ENDPOINTS TESTED SUCCESSFULLY: All product CRUD operations working perfectly - 1) POST /api/products creates products with all fields (name, description, price, category, status, brand, characteristics), 2) PUT /api/products/{id} updates products correctly (name, price, description, status changes verified), 3) GET /api/products/{id} retrieves product with correct updated data, 4) DELETE /api/products/{id} removes products successfully. Product data persistence and updates working correctly."
+
+  - task: "Store Panel - Store Profile Settings"
+    implemented: true
+    working: true
+    file: "/app/frontend/app/store-panel/profile.tsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "New screen created - edit store name, description, phone, email, address, coordinates, working hours, delivery settings, payment methods"
+      - working: true
+        agent: "testing"
+        comment: "✅ BACKEND ENDPOINTS TESTED SUCCESSFULLY: Store profile management working perfectly - 1) GET /api/stores/my retrieves store data correctly with all fields (name, description, working hours, delivery settings, payment methods), 2) PUT /api/stores/my updates store profile successfully (name, description, working hours, delivery radius changes verified and persisted), 3) All store profile changes properly saved and retrievable. Store data persistence and updates working correctly."
+
+  - task: "Store Panel - Promotions Management"
+    implemented: true
+    working: true
+    file: "/app/frontend/app/store-panel/promotions.tsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "New screen created - list active promotions, create new (select product, type, duration), delete promotions"
+      - working: true
+        agent: "testing"
+        comment: "✅ BACKEND ENDPOINTS TESTED SUCCESSFULLY: Promotion management working perfectly - 1) POST /api/promotions creates promotions successfully with product_id validation, promotion_type, description, start/end dates, 2) GET /api/promotions retrieves active promotions list, 3) DELETE /api/promotions/{id} removes promotions correctly and updates product promotion status. Full promotion lifecycle (create, list, delete) working correctly with proper data validation."
+
 metadata:
   created_by: "main_agent"
   version: "1.0"
-  test_sequence: 1
+  test_sequence: 2
   run_ui: false
 
 test_plan:
@@ -340,3 +385,7 @@ agent_communication:
     message: "✅ VERIFICATION SYSTEM COMPREHENSIVE TESTING COMPLETED: All 12 verification test steps passed successfully including user registration with proper initial verification state (both false), email/phone verification code sending with dev codes for testing, rate limiting (60s cooldown), wrong code error handling with remaining attempts counter, correct code verification, verification status updates, already-verified rejection with Russian error messages, and final confirmation via /auth/me endpoint. The complete verification flow for both email and phone is working perfectly. Key features: 6-digit codes, 5-minute expiry, 5 max attempts, rate limiting, proper Russian error messages, and real-time status updates."
   - agent: "testing"
     message: "✅ UPDATED SEARCH ENDPOINT TESTING COMPLETE: Tested the updated search functionality that returns individual product+store cards instead of grouped results. Key findings: 1) Category-only search returning individual cards format with all required fields (product_id, name, price, store_id, store_name, store_city, store_address_street, distance, has_delivery, status) ✅, 2) City filtering parameter functional ✅, 3) Distance calculation and sorting working with user coordinates ✅, 4) Default distance sorting operational ✅, 5) Response structure exactly matches requirements - each result is individual card NOT grouped ✅. All core updated functionality working correctly as specified in review request."
+  - agent: "main"
+    message: "Created 3 new Store Panel screens: 1) Edit Product - loads product by ID, allows editing all fields and deleting; 2) Store Profile - full settings form with working hours, delivery, payment methods, address with coordinates; 3) Promotions - list active promotions, create new ones, delete. Please test backend endpoints: PUT /api/products/{id}, PUT /api/stores/my, POST /api/promotions, DELETE /api/promotions/{id}. Use existing store user with products."
+  - agent: "testing"
+    message: "✅ STORE PANEL BACKEND ENDPOINTS COMPREHENSIVE TESTING COMPLETED: All 14 test steps passed successfully - complete end-to-end testing of Store Panel functionality. Key results: 1) User registration & authentication working ✅, 2) Store registration with full profile data (working hours, payment methods, delivery settings) working ✅, 3) Product CRUD operations fully functional - create, read, update, delete all working with proper data persistence ✅, 4) Store profile updates working (name, description, working hours, delivery radius) with changes properly persisted ✅, 5) Promotion management fully functional - create promotions with validation, list active promotions, delete promotions with product status updates ✅. ALL BACKEND APIs supporting Store Panel screens are working correctly with comprehensive data validation and proper error handling."
