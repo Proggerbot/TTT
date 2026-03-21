@@ -13,12 +13,12 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import * as Location from 'expo-location';
 import { ProductCard } from '../../src/components/ProductCard';
 import { StoreCard } from '../../src/components/StoreCard';
 import { categoriesAPI, productsAPI, storesAPI, promotionsAPI } from '../../src/utils/api';
 import { Category, Product, NearbyStore } from '../../src/types';
 import { useAuthStore } from '../../src/store/authStore';
+import { useLocationStore } from '../../src/store/locationStore';
 
 const CATEGORY_COLORS: Record<string, { bg: string; icon: string }> = {
   car: { bg: '#DBEAFE', icon: '#2563EB' },
@@ -51,6 +51,7 @@ const iconMap: Record<string, keyof typeof Ionicons.glyphMap> = {
 export default function HomeScreen() {
   const router = useRouter();
   const { user, isAuthenticated } = useAuthStore();
+  const { latitude, longitude, cityName, fetchLocation } = useLocationStore();
   const { width: windowWidth } = useWindowDimensions();
   const categoryCellWidth = Math.floor((Math.min(windowWidth, 500) - 32) / 5);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -60,14 +61,12 @@ export default function HomeScreen() {
   const [trending, setTrending] = useState<{ query: string; count: number }[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [locationName, setLocationName] = useState<string | null>(null);
-  const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(null);
 
   const loadData = useCallback(async () => {
     try {
       const [catsRes, recentRes, trendingRes] = await Promise.all([
         categoriesAPI.getAll(),
-        productsAPI.getRecent(10),
+        productsAPI.getRecent(10, latitude, longitude),
         productsAPI.getTrending(),
       ]);
       setCategories(catsRes.data);
@@ -79,62 +78,40 @@ export default function HomeScreen() {
         const promosRes = await promotionsAPI.getActive();
         setPromotedProducts(promosRes.data.slice(0, 6));
       } catch (_) {}
+
+      // Fetch nearby stores if location available
+      if (latitude && longitude) {
+        try {
+          const nearbyRes = await storesAPI.getNearby({
+            user_lat: latitude,
+            user_lng: longitude,
+            limit: 10,
+          });
+          setNearbyStoresData(nearbyRes.data);
+        } catch (err) {
+          console.log('Error loading nearby stores:', err);
+        }
+      }
     } catch (error) {
       console.error('Error loading data:', error);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [latitude, longitude]);
 
-  const getLocation = useCallback(async () => {
-    try {
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status !== 'granted') {
-        setLocationName('Местоположение не определено');
-        return;
-      }
-      const location = await Location.getCurrentPositionAsync({});
-      setUserLocation({
-        lat: location.coords.latitude,
-        lng: location.coords.longitude,
-      });
-      const [address] = await Location.reverseGeocodeAsync({
-        latitude: location.coords.latitude,
-        longitude: location.coords.longitude,
-      });
-      if (address) {
-        const parts = [];
-        if (address.district) parts.push(address.district);
-        else if (address.subregion) parts.push(address.subregion);
-        if (address.city) parts.push(address.city);
-        setLocationName(parts.join(', ') || address.city || 'Местоположение определено');
-      }
-      try {
-        const nearbyRes = await storesAPI.getNearby({
-          user_lat: location.coords.latitude,
-          user_lng: location.coords.longitude,
-          limit: 10,
-        });
-        setNearbyStoresData(nearbyRes.data);
-      } catch (err) {
-        console.log('Error loading nearby stores:', err);
-      }
-    } catch (error) {
-      console.log('Location error:', error);
-      setLocationName('Не удалось определить');
-    }
+  useEffect(() => {
+    fetchLocation();
   }, []);
 
   useEffect(() => {
     loadData();
-    getLocation();
-  }, [loadData, getLocation]);
+  }, [loadData]);
 
   const handleRefresh = () => {
     setRefreshing(true);
+    fetchLocation();
     loadData();
-    getLocation();
   };
 
   const handleSearch = (query: string) => {
@@ -172,12 +149,12 @@ export default function HomeScreen() {
         showsVerticalScrollIndicator={false}
       >
         {/* Location Bar */}
-        <TouchableOpacity style={styles.locationBar} onPress={getLocation}>
+        <TouchableOpacity style={styles.locationBar} onPress={fetchLocation}>
           <View style={styles.locationIcon}>
             <Ionicons name="location" size={16} color="#4F46E5" />
           </View>
           <Text style={styles.locationText} numberOfLines={1}>
-            {locationName || 'Определение...'}
+            {cityName || 'Определение...'}
           </Text>
           <Ionicons name="chevron-down" size={16} color="#9CA3AF" />
         </TouchableOpacity>

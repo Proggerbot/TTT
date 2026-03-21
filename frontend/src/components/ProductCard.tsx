@@ -7,7 +7,6 @@ interface Props {
   product: Product | SearchResult;
   onPress: () => void;
   showStoreInfo?: boolean;
-  showDistance?: boolean;
   showEditButton?: boolean;
   onEdit?: () => void;
 }
@@ -23,18 +22,17 @@ export const ProductCard: React.FC<Props> = ({
   product,
   onPress,
   showStoreInfo = false,
-  showDistance = false,
   showEditButton = false,
   onEdit,
 }) => {
-  const isSearchResult = 'store_name' in product;
+  const isSearchResult = 'store_name' in product && 'store_id' in product && 'store_city' in product;
   const photo = isSearchResult ? (product as SearchResult).photo : (product as Product).photos?.[0];
   const price = isSearchResult ? (product as SearchResult).price : (product as Product).price;
   const oldPrice = isSearchResult ? (product as SearchResult).old_price : (product as Product).old_price;
-  const storeName = isSearchResult ? (product as SearchResult).store_name : undefined;
+  const storeName = isSearchResult ? (product as SearchResult).store_name : (product as Product).store_name;
   const storeCity = isSearchResult ? (product as SearchResult).store_city : undefined;
   const storeStreet = isSearchResult ? (product as SearchResult).store_address_street : undefined;
-  const distance = isSearchResult ? (product as SearchResult).distance : undefined;
+  const distance = isSearchResult ? (product as SearchResult).distance : (product as Product).distance;
   const hasDelivery = isSearchResult ? (product as SearchResult).has_delivery : false;
   const distanceStr = formatDistance(distance);
   const discount = oldPrice ? Math.round((1 - price / oldPrice) * 100) : 0;
@@ -58,7 +56,7 @@ export const ProductCard: React.FC<Props> = ({
           </View>
         ) : null}
         
-        {showDistance && distanceStr ? (
+        {distanceStr ? (
           <View style={styles.distanceBadge}>
             <Ionicons name="location" size={10} color="#FFF" />
             <Text style={styles.distanceText}>{distanceStr}</Text>

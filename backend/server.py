@@ -1271,20 +1271,38 @@ async def get_trending_products(limit: int = 10):
     return [{"query": t["_id"], "count": t["count"]} for t in trending if t["_id"]]
 
 @api_router.get("/products/recent")
-async def get_recent_products(limit: int = 20):
-    """Get recently added products"""
+async def get_recent_products(
+    limit: int = 20,
+    user_lat: Optional[float] = None,
+    user_lng: Optional[float] = None
+):
+    """Get recently added products with optional distance calculation"""
     products = await db.products.find(
         {"status": {"$in": [ProductStatus.IN_STOCK, ProductStatus.LOW_STOCK]}},
         {"_id": 0}
     ).sort("created_at", -1).limit(limit).to_list(limit)
     
-    # Add store names
+    has_location = user_lat is not None and user_lng is not None
+    
+    # Add store info and distance
     for product in products:
-        store = await db.stores.find_one({"store_id": product["store_id"]}, {"_id": 0, "name": 1})
+        store = await db.stores.find_one(
+            {"store_id": product["store_id"]},
+            {"_id": 0, "name": 1, "address": 1}
+        )
         if store:
             product["store_name"] = store["name"]
+            if has_location and store.get("address", {}).get("lat") and store.get("address", {}).get("lng"):
+                product["distance"] = round(calculate_distance_km(
+                    user_lat, user_lng,
+                    store["address"]["lat"], store["address"]["lng"]
+                ), 2)
+            else:
+                product["distance"] = None
+        else:
+            product["distance"] = None
     
-    return [Product(**p) for p in products]
+    return products
 
 @api_router.get("/products/{product_id}")
 async def get_product(
@@ -1612,8 +1630,12 @@ async def record_store_call(store_id: str):
 # ==================== FAVORITES ====================
 
 @api_router.get("/favorites")
-async def get_favorites(request: Request):
-    """Get user's favorites"""
+async def get_favorites(
+    request: Request,
+    user_lat: Optional[float] = None,
+    user_lng: Optional[float] = None
+):
+    """Get user's favorites with optional distance calculation"""
     user = await require_user(request)
     
     favorites = await db.favorites.find(
@@ -1621,18 +1643,31 @@ async def get_favorites(request: Request):
         {"_id": 0}
     ).to_list(100)
     
+    has_location = user_lat is not None and user_lng is not None
     result = {"products": [], "stores": []}
     
     for fav in favorites:
         if fav["item_type"] == "product":
             product = await db.products.find_one({"product_id": fav["item_id"]}, {"_id": 0})
             if product:
-                store = await db.stores.find_one({"store_id": product["store_id"]}, {"_id": 0, "name": 1})
+                store = await db.stores.find_one({"store_id": product["store_id"]}, {"_id": 0, "name": 1, "address": 1})
                 product["store_name"] = store["name"] if store else None
-                result["products"].append(Product(**product))
+                if has_location and store and store.get("address", {}).get("lat") and store.get("address", {}).get("lng"):
+                    product["distance"] = round(calculate_distance_km(
+                        user_lat, user_lng,
+                        store["address"]["lat"], store["address"]["lng"]
+                    ), 2)
+                else:
+                    product["distance"] = None
+                result["products"].append(product)
         elif fav["item_type"] == "store":
             store = await db.stores.find_one({"store_id": fav["item_id"]}, {"_id": 0})
             if store:
+                if has_location and store.get("address", {}).get("lat") and store.get("address", {}).get("lng"):
+                    store["distance"] = round(calculate_distance_km(
+                        user_lat, user_lng,
+                        store["address"]["lat"], store["address"]["lng"]
+                    ), 2)
                 result["stores"].append(Store(**store))
     
     return result

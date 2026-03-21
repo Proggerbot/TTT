@@ -65,7 +65,8 @@ export const productsAPI = {
   getAll: (params?: any) => api.get('/products', { params }),
   search: (params: any) => api.get('/products/search', { params }),
   getTrending: () => api.get('/products/trending'),
-  getRecent: (limit?: number) => api.get('/products/recent', { params: { limit } }),
+  getRecent: (limit?: number, user_lat?: number | null, user_lng?: number | null) =>
+    api.get('/products/recent', { params: { limit, user_lat: user_lat ?? undefined, user_lng: user_lng ?? undefined } }),
   getById: (id: string, params?: { user_lat?: number; user_lng?: number }) => 
     api.get(`/products/${id}`, { params }),
   create: (data: any) => api.post('/products', data),
@@ -90,7 +91,8 @@ export const storesAPI = {
 
 // Favorites API
 export const favoritesAPI = {
-  getAll: () => api.get('/favorites'),
+  getAll: (user_lat?: number | null, user_lng?: number | null) =>
+    api.get('/favorites', { params: { user_lat: user_lat ?? undefined, user_lng: user_lng ?? undefined } }),
   add: (data: { item_id: string; item_type: 'product' | 'store' }) =>
     api.post('/favorites', data),
   remove: (itemType: string, itemId: string) =>

@@ -12,6 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '../../src/store/authStore';
+import { useLocationStore } from '../../src/store/locationStore';
 import { favoritesAPI } from '../../src/utils/api';
 import { Product, Store } from '../../src/types';
 import { ProductCard } from '../../src/components/ProductCard';
@@ -20,6 +21,7 @@ import { StoreCard } from '../../src/components/StoreCard';
 export default function FavoritesScreen() {
   const router = useRouter();
   const { isAuthenticated, isLoading: authLoading } = useAuthStore();
+  const { latitude, longitude } = useLocationStore();
   const [activeTab, setActiveTab] = useState<'products' | 'stores'>('products');
   const [products, setProducts] = useState<Product[]>([]);
   const [stores, setStores] = useState<Store[]>([]);
@@ -32,7 +34,7 @@ export default function FavoritesScreen() {
       return;
     }
     try {
-      const response = await favoritesAPI.getAll();
+      const response = await favoritesAPI.getAll(latitude, longitude);
       setProducts(response.data.products || []);
       setStores(response.data.stores || []);
     } catch (error) {

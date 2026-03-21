@@ -15,8 +15,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import * as Location from 'expo-location';
 import { SearchBar } from '../src/components/SearchBar';
+import { useLocationStore } from '../src/store/locationStore';
 import { productsAPI, categoriesAPI } from '../src/utils/api';
 import { SearchResult, Category } from '../src/types';
 
@@ -155,7 +155,8 @@ export default function SearchScreen() {
   const [loading, setLoading] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
   const [categories, setCategories] = useState<Category[]>([]);
-  const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(null);
+  const { latitude: userLat, longitude: userLng, cityName: locCityName, fetchLocation: fetchLoc } = useLocationStore();
+  const userLocation = (userLat && userLng) ? { lat: userLat, lng: userLng } : null;
   const [hasSearched, setHasSearched] = useState(false);
   
   // City picker
@@ -184,8 +185,17 @@ export default function SearchScreen() {
 
   useEffect(() => {
     loadCategories();
-    requestLocationPermission();
+    fetchLoc();
   }, []);
+
+  // Set city from global location store
+  useEffect(() => {
+    if (locCityName && !userCity) {
+      const city = locCityName.split(',').pop()?.trim() || locCityName;
+      setUserCity(city);
+      setSearchCity(city);
+    }
+  }, [locCityName]);
 
   useEffect(() => {
     if (!hasSearched && (params.q || params.category_id)) {
@@ -205,34 +215,6 @@ export default function SearchScreen() {
       return () => clearTimeout(timeout);
     }
   }, [hasSearched]);
-
-  const requestLocationPermission = async () => {
-    try {
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status === 'granted') {
-        const location = await Location.getCurrentPositionAsync({});
-        setUserLocation({
-          lat: location.coords.latitude,
-          lng: location.coords.longitude,
-        });
-        
-        // Reverse geocode to get city name
-        const [address] = await Location.reverseGeocodeAsync({
-          latitude: location.coords.latitude,
-          longitude: location.coords.longitude,
-        });
-        if (address?.city) {
-          setUserCity(address.city);
-          setSearchCity(address.city);
-        } else if (address?.subregion) {
-          setUserCity(address.subregion);
-          setSearchCity(address.subregion);
-        }
-      }
-    } catch (error) {
-      console.log('Location error:', error);
-    }
-  };
 
   const loadCategories = async () => {
     try {

@@ -1,414 +1,385 @@
 #!/usr/bin/env python3
+"""
+Backend Testing Script for Distance Calculation in Product Endpoints
+Tests the specific scenarios requested in the review.
+"""
 
 import requests
 import json
-import time
 import sys
-from datetime import datetime, timedelta, timezone
+from typing import Dict, Any, Optional
 
-# Backend URL
-BASE_URL = "https://geo-store-finder.preview.emergentagent.com/api"
+# Backend URL from frontend .env
+BACKEND_URL = "https://geo-store-finder.preview.emergentagent.com/api"
 
-class Colors:
-    GREEN = '\033[92m'
-    RED = '\033[91m'
-    BLUE = '\033[94m'
-    YELLOW = '\033[93m'
-    END = '\033[0m'
+# Test coordinates (Moscow)
+TEST_LAT = 55.7558
+TEST_LNG = 37.6173
 
-def print_step(step_num, description):
-    print(f"\n{Colors.BLUE}=== Step {step_num}: {description} ==={Colors.END}")
-
-def print_success(message):
-    print(f"{Colors.GREEN}✅ SUCCESS: {message}{Colors.END}")
-
-def print_error(message):
-    print(f"{Colors.RED}❌ ERROR: {message}{Colors.END}")
-
-def print_warning(message):
-    print(f"{Colors.YELLOW}⚠️ WARNING: {message}{Colors.END}")
-
-def test_store_panel_endpoints():
-    """Test the Store Panel backend API endpoints for НаМесте app"""
-    
-    print(f"{Colors.BLUE}🏪 Testing НаМесте Store Panel Endpoints{Colors.END}")
-    print(f"Backend URL: {BASE_URL}")
-    
-    # Test data with unique timestamp
-    import time
-    timestamp = str(int(time.time()))
-    test_user = {
-        "name": "Store Test User", 
-        "email": f"store_tester_{timestamp}@test.com",
-        "password": "test123456",
-        "phone": "+79001234567"
-    }
-    
-    auth_token = None
-    store_id = None
-    product_id = None
-    promotion_id = None
-    category_id = None
-    
-    try:
-        # Step 1: Register a user
-        print_step(1, "Register a user")
-        register_data = {
-            "name": test_user["name"],
-            "email": test_user["email"],
-            "password": test_user["password"],
-            "phone": test_user["phone"]
-        }
+class TestRunner:
+    def __init__(self):
+        self.session = requests.Session()
+        self.test_results = []
         
-        response = requests.post(f"{BASE_URL}/auth/register", json=register_data)
-        print(f"Status: {response.status_code}")
+    def log_test(self, test_name: str, success: bool, details: str):
+        """Log test result"""
+        status = "✅ PASS" if success else "❌ FAIL"
+        print(f"{status}: {test_name}")
+        if details:
+            print(f"   Details: {details}")
+        self.test_results.append({
+            "test": test_name,
+            "success": success,
+            "details": details
+        })
         
-        if response.status_code == 200:
-            data = response.json()
-            print_success("User registered successfully")
-            auth_token = data['token']
-        elif response.status_code == 400 and "already registered" in str(response.text):
-            print_warning("User already exists, continuing with login...")
-            # Try login instead
-            login_data = {
-                "email": test_user["email"],
-                "password": test_user["password"]
+    def test_recent_products_with_coordinates(self):
+        """Test GET /api/products/recent with user coordinates - should have distance field"""
+        try:
+            url = f"{BACKEND_URL}/products/recent"
+            params = {
+                "limit": 5,
+                "user_lat": TEST_LAT,
+                "user_lng": TEST_LNG
             }
             
-            login_response = requests.post(f"{BASE_URL}/auth/login", json=login_data)
-            if login_response.status_code == 200:
-                data = login_response.json()
-                print_success("Logged in with existing user")
-                auth_token = data['token']
-            else:
-                print_error(f"Failed to login with existing user: {login_response.text}")
-                return False
-        else:
-            print_error(f"Failed to register user: {response.text}")
-            return False
+            response = self.session.get(url, params=params)
             
-        # Step 2: Login if needed
-        if not auth_token:
-            print_step(2, "Login with the user")
-            login_data = {
-                "email": test_user["email"],
-                "password": test_user["password"]
+            if response.status_code != 200:
+                self.log_test(
+                    "Recent products with coordinates - API response",
+                    False,
+                    f"Expected 200, got {response.status_code}: {response.text}"
+                )
+                return
+                
+            data = response.json()
+            
+            if not isinstance(data, list):
+                self.log_test(
+                    "Recent products with coordinates - Response format",
+                    False,
+                    f"Expected list, got {type(data)}"
+                )
+                return
+                
+            if len(data) == 0:
+                self.log_test(
+                    "Recent products with coordinates - Data availability",
+                    False,
+                    "No products returned - need products with stores that have coordinates"
+                )
+                return
+                
+            # Check each product for distance field
+            products_with_distance = 0
+            products_with_valid_distance = 0
+            
+            for i, product in enumerate(data):
+                if "distance" in product:
+                    products_with_distance += 1
+                    distance = product["distance"]
+                    
+                    if distance is not None:
+                        if isinstance(distance, (int, float)) and distance >= 0:
+                            products_with_valid_distance += 1
+                        else:
+                            self.log_test(
+                                f"Recent products with coordinates - Product {i+1} distance validation",
+                                False,
+                                f"Invalid distance value: {distance} (type: {type(distance)})"
+                            )
+                            return
+                            
+            self.log_test(
+                "Recent products with coordinates - Distance field presence",
+                products_with_distance == len(data),
+                f"{products_with_distance}/{len(data)} products have distance field"
+            )
+            
+            self.log_test(
+                "Recent products with coordinates - Valid distance values",
+                products_with_valid_distance > 0,
+                f"{products_with_valid_distance}/{len(data)} products have valid distance values (non-null, numeric, >=0)"
+            )
+            
+        except Exception as e:
+            self.log_test(
+                "Recent products with coordinates - Exception",
+                False,
+                f"Exception occurred: {str(e)}"
+            )
+            
+    def test_recent_products_without_coordinates(self):
+        """Test GET /api/products/recent without coordinates - should NOT have distance field or have null distance"""
+        try:
+            url = f"{BACKEND_URL}/products/recent"
+            params = {"limit": 5}
+            
+            response = self.session.get(url, params=params)
+            
+            if response.status_code != 200:
+                self.log_test(
+                    "Recent products without coordinates - API response",
+                    False,
+                    f"Expected 200, got {response.status_code}: {response.text}"
+                )
+                return
+                
+            data = response.json()
+            
+            if not isinstance(data, list):
+                self.log_test(
+                    "Recent products without coordinates - Response format",
+                    False,
+                    f"Expected list, got {type(data)}"
+                )
+                return
+                
+            if len(data) == 0:
+                self.log_test(
+                    "Recent products without coordinates - Data availability",
+                    False,
+                    "No products returned"
+                )
+                return
+                
+            # Check that distance is null or not present
+            all_distances_null = True
+            for i, product in enumerate(data):
+                if "distance" in product and product["distance"] is not None:
+                    all_distances_null = False
+                    self.log_test(
+                        f"Recent products without coordinates - Product {i+1} distance should be null",
+                        False,
+                        f"Product has non-null distance: {product['distance']}"
+                    )
+                    return
+                    
+            self.log_test(
+                "Recent products without coordinates - Distance field handling",
+                all_distances_null,
+                f"All {len(data)} products have null or missing distance field as expected"
+            )
+            
+        except Exception as e:
+            self.log_test(
+                "Recent products without coordinates - Exception",
+                False,
+                f"Exception occurred: {str(e)}"
+            )
+            
+    def test_search_products_with_distance_sort(self):
+        """Test GET /api/products/search with distance sorting"""
+        try:
+            url = f"{BACKEND_URL}/products/search"
+            params = {
+                "q": "масло",
+                "user_lat": TEST_LAT,
+                "user_lng": TEST_LNG,
+                "sort_by": "distance"
             }
             
-            response = requests.post(f"{BASE_URL}/auth/login", json=login_data)
-            if response.status_code == 200:
-                data = response.json()
-                print_success("User logged in successfully")
-                auth_token = data['token']
-            else:
-                print_error(f"Failed to login: {response.text}")
-                return False
-        else:
-            print_step(2, "Already authenticated from registration")
-            print_success("Skipping login step")
-
-        headers = {"Authorization": f"Bearer {auth_token}"}
-        
-        # Step 3: Get categories for product creation
-        print_step(3, "Get categories for product creation")
-        response = requests.get(f"{BASE_URL}/categories", headers=headers)
-        print(f"Status: {response.status_code}")
-        
-        if response.status_code == 200:
-            categories = response.json()
-            if categories:
-                category_id = categories[0]['category_id']
-                print_success(f"Got categories, using: {categories[0]['name']} ({category_id})")
-            else:
-                print_error("No categories available")
-                return False
-        else:
-            print_error(f"Failed to get categories: {response.text}")
-            return False
+            response = self.session.get(url, params=params)
             
-        # Step 4: Register a store
-        print_step(4, "Register a store")
-        store_data = {
-            "name": "Тестовый магазин НаМесте",
-            "description": "Описание тестового магазина для проверки Store Panel",
-            "phone": "+79001234567",
-            "email": f"store_owner_{timestamp}@example.com",  # Different email for store
-            "password": test_user["password"],
-            "address": {
-                "street": "ул. Тверская, 1",
-                "city": "Москва",
-                "district": "Центральный",
-                "postal_code": "101000",
-                "lat": 55.7558,
-                "lng": 37.6173
-            },
-            "working_hours": {
-                "monday": "09:00-18:00",
-                "tuesday": "09:00-18:00", 
-                "wednesday": "09:00-18:00",
-                "thursday": "09:00-18:00",
-                "friday": "09:00-18:00",
-                "saturday": "10:00-16:00",
-                "sunday": "выходной"
-            },
-            "payment_methods": ["cash", "card", "transfer"],
-            "has_delivery": True,
-            "delivery_radius": 10.0,
-            "categories": [category_id] if category_id else [],
-            "photos": []
-        }
-        
-        response = requests.post(f"{BASE_URL}/stores/register", json=store_data)
-        print(f"Status: {response.status_code}")
-        
-        if response.status_code == 200:
+            if response.status_code != 200:
+                self.log_test(
+                    "Search products with distance sort - API response",
+                    False,
+                    f"Expected 200, got {response.status_code}: {response.text}"
+                )
+                return
+                
             data = response.json()
-            print_success("Store registered successfully")
-            store_id = data['store']['store_id']
-            print(f"Store ID: {store_id}")
-            # Update auth token with store user token
-            auth_token = data['token']
-            headers = {"Authorization": f"Bearer {auth_token}"}
-        else:
-            print_error(f"Failed to register store: {response.text}")
-            return False
             
-        # Step 5: Get the store (verify it exists)
-        print_step(5, "Get the store to verify it exists")
-        response = requests.get(f"{BASE_URL}/stores/my", headers=headers)
-        print(f"Status: {response.status_code}")
-        
-        if response.status_code == 200:
-            store = response.json()
-            print_success("Store retrieved successfully")
-            print(f"Store name: {store.get('name')}")
-            print(f"Store status: {store.get('status')}")
-            store_id = store.get('store_id')
-        else:
-            print_error(f"Failed to get store: {response.text}")
-            return False
+            if not isinstance(data, list):
+                self.log_test(
+                    "Search products with distance sort - Response format",
+                    False,
+                    f"Expected list, got {type(data)}"
+                )
+                return
+                
+            if len(data) == 0:
+                self.log_test(
+                    "Search products with distance sort - Data availability",
+                    False,
+                    "No search results returned for 'масло'"
+                )
+                return
+                
+            # Check distance field and sorting
+            products_with_distance = 0
+            products_with_valid_distance = 0
+            distances = []
             
-        # Step 6: Add a product to the store
-        print_step(6, "Add a product to the store")
-        product_data = {
-            "name": "Тестовый продукт",
-            "description": "Описание тестового продукта для проверки API",
-            "category_id": category_id,
-            "price": 1250.0,
-            "old_price": 1500.0,
-            "quantity": 10,
-            "quantity_text": "В наличии",
-            "status": "in_stock",
-            "brand": "Тестовый бренд",
-            "manufacturer": "Тестовый производитель",
-            "characteristics": {"цвет": "красный", "размер": "средний"},
-            "photos": []
-        }
-        
-        response = requests.post(f"{BASE_URL}/products", json=product_data, headers=headers)
-        print(f"Status: {response.status_code}")
-        
-        if response.status_code == 200:
-            product = response.json()
-            print_success("Product created successfully")
-            product_id = product.get('product_id')
-            print(f"Product ID: {product_id}")
-            print(f"Product name: {product.get('name')}")
-            print(f"Product price: {product.get('price')}")
-        else:
-            print_error(f"Failed to create product: {response.text}")
-            return False
+            for i, product in enumerate(data):
+                if "distance" in product:
+                    products_with_distance += 1
+                    distance = product["distance"]
+                    
+                    if distance is not None:
+                        if isinstance(distance, (int, float)) and distance >= 0:
+                            products_with_valid_distance += 1
+                            distances.append(distance)
+                        else:
+                            self.log_test(
+                                f"Search products with distance sort - Product {i+1} distance validation",
+                                False,
+                                f"Invalid distance value: {distance} (type: {type(distance)})"
+                            )
+                            return
+                    else:
+                        distances.append(float('inf'))  # null distances should be at the end
+                        
+            self.log_test(
+                "Search products with distance sort - Distance field presence",
+                products_with_distance == len(data),
+                f"{products_with_distance}/{len(data)} products have distance field"
+            )
             
-        # Step 7: Update the product
-        print_step(7, "Update the product (change name, price, description)")
-        update_data = {
-            "name": "Обновленный тестовый продукт",
-            "description": "Обновленное описание тестового продукта",
-            "price": 1350.0,
-            "old_price": 1600.0,
-            "status": "low_stock",
-            "quantity_text": "Мало в наличии"
-        }
-        
-        response = requests.put(f"{BASE_URL}/products/{product_id}", json=update_data, headers=headers)
-        print(f"Status: {response.status_code}")
-        
-        if response.status_code == 200:
-            updated_product = response.json()
-            print_success("Product updated successfully")
-            print(f"Updated name: {updated_product.get('name')}")
-            print(f"Updated price: {updated_product.get('price')}")
-            print(f"Updated description: {updated_product.get('description')}")
-            print(f"Updated status: {updated_product.get('status')}")
-        else:
-            print_error(f"Failed to update product: {response.text}")
-            return False
+            self.log_test(
+                "Search products with distance sort - Valid distance values",
+                products_with_valid_distance > 0,
+                f"{products_with_valid_distance}/{len(data)} products have valid distance values"
+            )
             
-        # Step 8: Verify the updated product
-        print_step(8, "Verify the updated product")
-        response = requests.get(f"{BASE_URL}/products/{product_id}", headers=headers)
-        print(f"Status: {response.status_code}")
-        
-        if response.status_code == 200:
-            data = response.json()
-            product = data.get('product', {})  # Extract product from response structure
-            print_success("Product retrieved successfully")
-            print(f"Name: {product.get('name')}")
-            print(f"Price: {product.get('price')}")
-            print(f"Description: {product.get('description')}")
-            print(f"Status: {product.get('status')}")
-            
-            # Verify the updates
-            if (product.get('name') == "Обновленный тестовый продукт" and 
-                product.get('price') == 1350.0 and
-                product.get('status') == "low_stock"):
-                print_success("Product updates verified correctly")
+            # Check if results are sorted by distance (ascending)
+            if len(distances) > 1:
+                is_sorted = all(distances[i] <= distances[i+1] for i in range(len(distances)-1))
+                self.log_test(
+                    "Search products with distance sort - Distance sorting",
+                    is_sorted,
+                    f"Distances: {distances[:5]}{'...' if len(distances) > 5 else ''} - {'Sorted' if is_sorted else 'Not sorted'}"
+                )
             else:
-                print_error("Product updates not reflected correctly")
-                return False
-        else:
-            print_error(f"Failed to get product: {response.text}")
-            return False
+                self.log_test(
+                    "Search products with distance sort - Distance sorting",
+                    True,
+                    f"Only {len(distances)} result(s), sorting not applicable"
+                )
+                
+        except Exception as e:
+            self.log_test(
+                "Search products with distance sort - Exception",
+                False,
+                f"Exception occurred: {str(e)}"
+            )
             
-        # Step 9: Update the store profile
-        print_step(9, "Update the store profile (name, description, working hours, delivery settings)")
-        store_update_data = {
-            "name": "Обновленный тестовый магазин НаМесте",
-            "description": "Обновленное описание магазина с новыми возможностями",
-            "working_hours": {
-                "monday": "08:00-20:00",
-                "tuesday": "08:00-20:00",
-                "wednesday": "08:00-20:00",
-                "thursday": "08:00-20:00",
-                "friday": "08:00-20:00",
-                "saturday": "09:00-18:00",
-                "sunday": "10:00-16:00"
-            },
-            "has_delivery": True,
-            "delivery_radius": 15.0,
-            "payment_methods": ["cash", "card", "transfer"]
-        }
-        
-        response = requests.put(f"{BASE_URL}/stores/my", json=store_update_data, headers=headers)
-        print(f"Status: {response.status_code}")
-        
-        if response.status_code == 200:
-            updated_store = response.json()
-            print_success("Store profile updated successfully")
-            print(f"Updated name: {updated_store.get('name')}")
-            print(f"Updated description: {updated_store.get('description')}")
-            print(f"Updated delivery radius: {updated_store.get('delivery_radius')}")
-            print(f"Working hours: {updated_store.get('working_hours')}")
-        else:
-            print_error(f"Failed to update store profile: {response.text}")
-            return False
+    def test_search_products_without_coordinates(self):
+        """Test GET /api/products/search without coordinates - distance should be null"""
+        try:
+            url = f"{BACKEND_URL}/products/search"
+            params = {"q": "масло"}
             
-        # Step 10: Verify the updated store
-        print_step(10, "Verify the updated store")
-        response = requests.get(f"{BASE_URL}/stores/my", headers=headers)
-        print(f"Status: {response.status_code}")
-        
-        if response.status_code == 200:
-            store = response.json()
-            print_success("Store retrieved successfully")
-            print(f"Name: {store.get('name')}")
-            print(f"Description: {store.get('description')}")
-            print(f"Delivery radius: {store.get('delivery_radius')}")
+            response = self.session.get(url, params=params)
             
-            # Verify the updates
-            if (store.get('name') == "Обновленный тестовый магазин НаМесте" and 
-                store.get('delivery_radius') == 15.0):
-                print_success("Store updates verified correctly")
-            else:
-                print_error("Store updates not reflected correctly")
-                return False
-        else:
-            print_error(f"Failed to get store: {response.text}")
-            return False
-            
-        # Step 11: Create a promotion for the product
-        print_step(11, "Create a promotion for the product")
-        promotion_data = {
-            "product_id": product_id,
-            "promotion_type": "discount",
-            "description": "Скидка 20% на тестовый продукт",
-            "start_date": datetime.now(timezone.utc).isoformat(),
-            "end_date": (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()
-        }
-        
-        response = requests.post(f"{BASE_URL}/promotions", json=promotion_data, headers=headers)
-        print(f"Status: {response.status_code}")
-        
-        if response.status_code == 200:
-            promotion = response.json()
-            print_success("Promotion created successfully")
-            promotion_id = promotion.get('promotion_id')
-            print(f"Promotion ID: {promotion_id}")
-            print(f"Promotion type: {promotion.get('promotion_type')}")
-            print(f"Description: {promotion.get('description')}")
-        else:
-            print_error(f"Failed to create promotion: {response.text}")
-            return False
-            
-        # Step 12: Get promotions to verify it was created
-        print_step(12, "Get promotions to verify it was created")
-        response = requests.get(f"{BASE_URL}/promotions", headers=headers)
-        print(f"Status: {response.status_code}")
-        
-        if response.status_code == 200:
-            promotions = response.json()
-            print_success(f"Promotions retrieved successfully ({len(promotions)} found)")
-            
-            # Find our promotion
-            our_promotion = next((p for p in promotions if p.get('promotion_id') == promotion_id), None)
-            if our_promotion:
-                print_success("Our promotion found in list")
-                print(f"Found promotion: {our_promotion.get('description')}")
-            else:
-                print_warning("Our promotion not found in active promotions list (might be expected)")
-        else:
-            print_error(f"Failed to get promotions: {response.text}")
-            return False
-            
-        # Step 13: Delete the promotion
-        print_step(13, "Delete the promotion")
-        response = requests.delete(f"{BASE_URL}/promotions/{promotion_id}", headers=headers)
-        print(f"Status: {response.status_code}")
-        
-        if response.status_code == 200:
+            if response.status_code != 200:
+                self.log_test(
+                    "Search products without coordinates - API response",
+                    False,
+                    f"Expected 200, got {response.status_code}: {response.text}"
+                )
+                return
+                
             data = response.json()
-            print_success("Promotion deleted successfully")
-            print(f"Message: {data.get('message')}")
-        else:
-            print_error(f"Failed to delete promotion: {response.text}")
-            return False
             
-        # Step 14: Delete the product
-        print_step(14, "Delete the product")
-        response = requests.delete(f"{BASE_URL}/products/{product_id}", headers=headers)
-        print(f"Status: {response.status_code}")
-        
-        if response.status_code == 200:
-            data = response.json()
-            print_success("Product deleted successfully")
-            print(f"Message: {data.get('message')}")
-        else:
-            print_error(f"Failed to delete product: {response.text}")
-            return False
+            if not isinstance(data, list):
+                self.log_test(
+                    "Search products without coordinates - Response format",
+                    False,
+                    f"Expected list, got {type(data)}"
+                )
+                return
+                
+            if len(data) == 0:
+                self.log_test(
+                    "Search products without coordinates - Data availability",
+                    False,
+                    "No search results returned for 'масло'"
+                )
+                return
+                
+            # Check that distance is null
+            all_distances_null = True
+            for i, product in enumerate(data):
+                if "distance" in product and product["distance"] is not None:
+                    all_distances_null = False
+                    self.log_test(
+                        f"Search products without coordinates - Product {i+1} distance should be null",
+                        False,
+                        f"Product has non-null distance: {product['distance']}"
+                    )
+                    return
+                    
+            self.log_test(
+                "Search products without coordinates - Distance field handling",
+                all_distances_null,
+                f"All {len(data)} products have null or missing distance field as expected"
+            )
             
-        print(f"\n{Colors.GREEN}🎉 ALL STORE PANEL ENDPOINT TESTS PASSED SUCCESSFULLY! 🎉{Colors.END}")
-        return True
+        except Exception as e:
+            self.log_test(
+                "Search products without coordinates - Exception",
+                False,
+                f"Exception occurred: {str(e)}"
+            )
+            
+    def run_all_tests(self):
+        """Run all distance calculation tests"""
+        print("=" * 80)
+        print("DISTANCE CALCULATION TESTING - PRODUCT ENDPOINTS")
+        print("=" * 80)
+        print(f"Backend URL: {BACKEND_URL}")
+        print(f"Test coordinates: {TEST_LAT}, {TEST_LNG} (Moscow)")
+        print()
         
-    except requests.exceptions.RequestException as e:
-        print_error(f"Network error: {str(e)}")
-        return False
-    except Exception as e:
-        print_error(f"Unexpected error: {str(e)}")
-        return False
+        # Test 1: Recent products with coordinates
+        print("Test 1: GET /api/products/recent with user coordinates")
+        print("-" * 50)
+        self.test_recent_products_with_coordinates()
+        print()
+        
+        # Test 2: Recent products without coordinates  
+        print("Test 2: GET /api/products/recent without coordinates")
+        print("-" * 50)
+        self.test_recent_products_without_coordinates()
+        print()
+        
+        # Test 3: Search products with distance sorting
+        print("Test 3: GET /api/products/search with distance sorting")
+        print("-" * 50)
+        self.test_search_products_with_distance_sort()
+        print()
+        
+        # Test 4: Search products without coordinates
+        print("Test 4: GET /api/products/search without coordinates")
+        print("-" * 50)
+        self.test_search_products_without_coordinates()
+        print()
+        
+        # Summary
+        print("=" * 80)
+        print("TEST SUMMARY")
+        print("=" * 80)
+        
+        passed = sum(1 for result in self.test_results if result["success"])
+        total = len(self.test_results)
+        
+        print(f"Tests passed: {passed}/{total}")
+        
+        if passed == total:
+            print("🎉 ALL TESTS PASSED - Distance calculation working correctly!")
+        else:
+            print("⚠️  SOME TESTS FAILED - Issues found with distance calculation")
+            print("\nFailed tests:")
+            for result in self.test_results:
+                if not result["success"]:
+                    print(f"  - {result['test']}: {result['details']}")
+                    
+        return passed == total
 
 if __name__ == "__main__":
-    success = test_store_panel_endpoints()
-    if not success:
-        sys.exit(1)
-    else:
-        sys.exit(0)
+    runner = TestRunner()
+    success = runner.run_all_tests()
+    sys.exit(0 if success else 1)

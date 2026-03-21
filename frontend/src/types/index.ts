@@ -94,6 +94,7 @@ export interface Product {
   created_at: string;
   is_promoted: boolean;
   promotion_type?: string;
+  distance?: number | null;
 }
 
 export interface SearchResult {
