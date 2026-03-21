@@ -1,359 +1,480 @@
 #!/usr/bin/env python3
+"""
+Enhanced Admin Moderation Endpoints Testing
+Testing the enhanced moderation endpoints for the admin panel
+"""
 
 import requests
 import json
 import sys
 from datetime import datetime
 
-# Configuration
+# Backend URL from frontend .env
 BASE_URL = "https://geo-store-finder.preview.emergentagent.com/api"
+
+# Admin credentials
 ADMIN_EMAIL = "admin@nameste.ru"
 ADMIN_PASSWORD = "admin123"
 
-class AdminPanelTester:
-    def __init__(self):
-        self.session = requests.Session()
-        self.admin_token = None
-        self.admin_user_id = None
-        
-    def log(self, message, level="INFO"):
-        timestamp = datetime.now().strftime("%H:%M:%S")
-        print(f"[{timestamp}] {level}: {message}")
-        
-    def test_admin_login(self):
-        """Test admin login with default credentials"""
-        self.log("Testing admin login...")
-        
-        login_data = {
-            "email": ADMIN_EMAIL,
-            "password": ADMIN_PASSWORD
-        }
-        
-        try:
-            response = self.session.post(f"{BASE_URL}/auth/login", json=login_data)
-            self.log(f"Login response status: {response.status_code}")
-            
-            if response.status_code == 200:
-                data = response.json()
-                self.admin_token = data.get("token")
-                self.admin_user_id = data.get("user", {}).get("user_id")
-                
-                if self.admin_token:
-                    # Set authorization header for future requests
-                    self.session.headers.update({
-                        "Authorization": f"Bearer {self.admin_token}"
-                    })
-                    self.log("✅ Admin login successful")
-                    self.log(f"Admin user ID: {self.admin_user_id}")
-                    return True
-                else:
-                    self.log("❌ No access token in login response")
-                    return False
-            else:
-                self.log(f"❌ Login failed with status {response.status_code}")
-                self.log(f"Response: {response.text}")
-                return False
-                
-        except Exception as e:
-            self.log(f"❌ Login request failed: {str(e)}", "ERROR")
-            return False
-    
-    def test_admin_dashboard(self):
-        """Test GET /api/admin/dashboard"""
-        self.log("Testing admin dashboard endpoint...")
-        
-        try:
-            response = self.session.get(f"{BASE_URL}/admin/dashboard")
-            self.log(f"Dashboard response status: {response.status_code}")
-            
-            if response.status_code == 200:
-                data = response.json()
-                
-                # Validate required structure
-                required_keys = ["metrics", "charts", "recent_stores", "recent_reports", "recent_reviews"]
-                missing_keys = [key for key in required_keys if key not in data]
-                
-                if missing_keys:
-                    self.log(f"❌ Dashboard missing keys: {missing_keys}")
-                    return False
-                
-                # Validate metrics structure
-                metrics = data.get("metrics", {})
-                expected_metrics = {
-                    "stores": ["total", "verified", "pending", "blocked"],
-                    "users": ["total", "active_24h"],
-                    "products": ["total"],
-                    "searches": ["today"]
-                }
-                
-                for section, fields in expected_metrics.items():
-                    if section not in metrics:
-                        self.log(f"❌ Missing metrics section: {section}")
-                        return False
-                    
-                    for field in fields:
-                        if field not in metrics[section]:
-                            self.log(f"❌ Missing field {field} in metrics.{section}")
-                            return False
-                
-                # Validate charts structure
-                charts = data.get("charts", {})
-                if "store_registrations" not in charts or "search_queries" not in charts:
-                    self.log("❌ Missing charts data")
-                    return False
-                
-                # Check if charts have 7 items each
-                store_reg = charts.get("store_registrations", [])
-                search_queries = charts.get("search_queries", [])
-                
-                if len(store_reg) != 7:
-                    self.log(f"❌ Store registrations chart should have 7 items, got {len(store_reg)}")
-                    return False
-                    
-                if len(search_queries) != 7:
-                    self.log(f"❌ Search queries chart should have 7 items, got {len(search_queries)}")
-                    return False
-                
-                self.log("✅ Admin dashboard endpoint working correctly")
-                self.log(f"Metrics: {json.dumps(metrics, indent=2)}")
-                self.log(f"Charts data points: store_registrations={len(store_reg)}, search_queries={len(search_queries)}")
-                return True
-                
-            else:
-                self.log(f"❌ Dashboard request failed with status {response.status_code}")
-                self.log(f"Response: {response.text}")
-                return False
-                
-        except Exception as e:
-            self.log(f"❌ Dashboard request failed: {str(e)}", "ERROR")
-            return False
-    
-    def test_admin_stores_with_status(self):
-        """Test GET /api/admin/stores?status=pending"""
-        self.log("Testing admin stores with status filter...")
-        
-        try:
-            response = self.session.get(f"{BASE_URL}/admin/stores?status=pending")
-            self.log(f"Stores (pending) response status: {response.status_code}")
-            
-            if response.status_code == 200:
-                data = response.json()
-                self.log(f"✅ Admin stores (pending) endpoint working - returned {len(data)} stores")
-                
-                # Validate structure if there are stores
-                if data:
-                    store = data[0]
-                    required_fields = ["store_id", "name", "status"]
-                    missing_fields = [field for field in required_fields if field not in store]
-                    
-                    if missing_fields:
-                        self.log(f"❌ Store object missing fields: {missing_fields}")
-                        return False
-                    
-                    # Check if all returned stores have pending status
-                    non_pending = [s for s in data if s.get("status") != "pending"]
-                    if non_pending:
-                        self.log(f"❌ Found {len(non_pending)} non-pending stores in pending filter")
-                        return False
-                
-                return True
-                
-            else:
-                self.log(f"❌ Stores (pending) request failed with status {response.status_code}")
-                self.log(f"Response: {response.text}")
-                return False
-                
-        except Exception as e:
-            self.log(f"❌ Stores (pending) request failed: {str(e)}", "ERROR")
-            return False
-    
-    def test_admin_stores_all(self):
-        """Test GET /api/admin/stores"""
-        self.log("Testing admin stores (all) endpoint...")
-        
-        try:
-            response = self.session.get(f"{BASE_URL}/admin/stores")
-            self.log(f"Stores (all) response status: {response.status_code}")
-            
-            if response.status_code == 200:
-                data = response.json()
-                self.log(f"✅ Admin stores (all) endpoint working - returned {len(data)} stores")
-                return True
-                
-            else:
-                self.log(f"❌ Stores (all) request failed with status {response.status_code}")
-                self.log(f"Response: {response.text}")
-                return False
-                
-        except Exception as e:
-            self.log(f"❌ Stores (all) request failed: {str(e)}", "ERROR")
-            return False
-    
-    def test_admin_reviews(self):
-        """Test GET /api/admin/reviews"""
-        self.log("Testing admin reviews endpoint...")
-        
-        try:
-            response = self.session.get(f"{BASE_URL}/admin/reviews")
-            self.log(f"Reviews response status: {response.status_code}")
-            
-            if response.status_code == 200:
-                data = response.json()
-                self.log(f"✅ Admin reviews endpoint working - returned {len(data)} reviews")
-                
-                # Validate enriched data structure if there are reviews
-                if data:
-                    review = data[0]
-                    required_fields = ["store_name", "user_name"]
-                    missing_fields = [field for field in required_fields if field not in review]
-                    
-                    if missing_fields:
-                        self.log(f"❌ Review object missing enriched fields: {missing_fields}")
-                        return False
-                    
-                    self.log(f"Sample review enriched data: store_name='{review.get('store_name')}', user_name='{review.get('user_name')}'")
-                
-                return True
-                
-            else:
-                self.log(f"❌ Reviews request failed with status {response.status_code}")
-                self.log(f"Response: {response.text}")
-                return False
-                
-        except Exception as e:
-            self.log(f"❌ Reviews request failed: {str(e)}", "ERROR")
-            return False
-    
-    def test_admin_users(self):
-        """Test GET /api/admin/users"""
-        self.log("Testing admin users endpoint...")
-        
-        try:
-            response = self.session.get(f"{BASE_URL}/admin/users")
-            self.log(f"Users response status: {response.status_code}")
-            
-            if response.status_code == 200:
-                data = response.json()
-                self.log(f"✅ Admin users endpoint working - returned {len(data)} users")
-                
-                # Validate structure if there are users
-                if data:
-                    user = data[0]
-                    required_fields = ["user_id", "email", "name", "role"]
-                    missing_fields = [field for field in required_fields if field not in user]
-                    
-                    if missing_fields:
-                        self.log(f"❌ User object missing fields: {missing_fields}")
-                        return False
-                    
-                    # Check that password_hash is not included
-                    if "password_hash" in user:
-                        self.log("❌ User object contains password_hash (security issue)")
-                        return False
-                
-                return True
-                
-            else:
-                self.log(f"❌ Users request failed with status {response.status_code}")
-                self.log(f"Response: {response.text}")
-                return False
-                
-        except Exception as e:
-            self.log(f"❌ Users request failed: {str(e)}", "ERROR")
-            return False
-    
-    def test_admin_role_update(self):
-        """Test PUT /api/admin/users/{user_id}/role (if we have a non-admin user)"""
-        self.log("Testing admin role update endpoint...")
-        
-        try:
-            # First get all users to find a non-admin user
-            response = self.session.get(f"{BASE_URL}/admin/users")
-            if response.status_code != 200:
-                self.log("❌ Cannot get users list for role update test")
-                return False
-            
-            users = response.json()
-            non_admin_user = None
-            
-            for user in users:
-                if user.get("role") != "admin" and user.get("user_id") != self.admin_user_id:
-                    non_admin_user = user
-                    break
-            
-            if not non_admin_user:
-                self.log("⚠️ No non-admin user found to test role update - skipping test")
-                return True
-            
-            user_id = non_admin_user["user_id"]
-            original_role = non_admin_user["role"]
-            
-            # Test updating role to buyer (should be safe)
-            response = self.session.put(f"{BASE_URL}/admin/users/{user_id}/role?role=buyer")
-            self.log(f"Role update response status: {response.status_code}")
-            
-            if response.status_code == 200:
-                # Restore original role
-                restore_response = self.session.put(f"{BASE_URL}/admin/users/{user_id}/role?role={original_role}")
-                if restore_response.status_code == 200:
-                    self.log("✅ Admin role update endpoint working correctly")
-                    return True
-                else:
-                    self.log(f"⚠️ Role update worked but failed to restore original role: {restore_response.status_code}")
-                    return True
-            else:
-                self.log(f"❌ Role update failed with status {response.status_code}")
-                self.log(f"Response: {response.text}")
-                return False
-                
-        except Exception as e:
-            self.log(f"❌ Role update request failed: {str(e)}", "ERROR")
-            return False
-    
-    def run_all_tests(self):
-        """Run all admin panel tests"""
-        self.log("=== STARTING ADMIN PANEL TESTING ===")
-        self.log(f"Backend URL: {BASE_URL}")
-        
-        results = {}
-        
-        # Test admin login first
-        results["admin_login"] = self.test_admin_login()
-        
-        if not results["admin_login"]:
-            self.log("❌ Cannot proceed without admin authentication")
-            return results
-        
-        # Test all admin endpoints
-        results["admin_dashboard"] = self.test_admin_dashboard()
-        results["admin_stores_pending"] = self.test_admin_stores_with_status()
-        results["admin_stores_all"] = self.test_admin_stores_all()
-        results["admin_reviews"] = self.test_admin_reviews()
-        results["admin_users"] = self.test_admin_users()
-        results["admin_role_update"] = self.test_admin_role_update()
-        
-        # Summary
-        self.log("=== TEST RESULTS SUMMARY ===")
-        passed = sum(1 for result in results.values() if result)
-        total = len(results)
-        
-        for test_name, result in results.items():
-            status = "✅ PASS" if result else "❌ FAIL"
-            self.log(f"{test_name}: {status}")
-        
-        self.log(f"Overall: {passed}/{total} tests passed")
-        
-        if passed == total:
-            self.log("🎉 ALL ADMIN PANEL TESTS PASSED!")
+def print_test_header(test_name):
+    print(f"\n{'='*60}")
+    print(f"🧪 {test_name}")
+    print(f"{'='*60}")
+
+def print_success(message):
+    print(f"✅ {message}")
+
+def print_error(message):
+    print(f"❌ {message}")
+
+def print_info(message):
+    print(f"ℹ️  {message}")
+
+def make_request(method, endpoint, headers=None, json_data=None, params=None):
+    """Make HTTP request with error handling"""
+    url = f"{BASE_URL}{endpoint}"
+    try:
+        if method.upper() == "GET":
+            response = requests.get(url, headers=headers, params=params, timeout=30)
+        elif method.upper() == "POST":
+            response = requests.post(url, headers=headers, json=json_data, params=params, timeout=30)
+        elif method.upper() == "PUT":
+            response = requests.put(url, headers=headers, json=json_data, params=params, timeout=30)
+        elif method.upper() == "DELETE":
+            response = requests.delete(url, headers=headers, timeout=30)
         else:
-            self.log("⚠️ Some admin panel tests failed")
+            raise ValueError(f"Unsupported method: {method}")
         
-        return results
+        print(f"📡 {method} {endpoint} -> {response.status_code}")
+        
+        if response.status_code >= 400:
+            print(f"❌ Error Response: {response.text}")
+        
+        return response
+    except requests.exceptions.RequestException as e:
+        print(f"❌ Request failed: {e}")
+        return None
+
+def test_admin_login():
+    """Test 1: Admin login to get token"""
+    print_test_header("Test 1: Admin Login")
+    
+    login_data = {
+        "email": ADMIN_EMAIL,
+        "password": ADMIN_PASSWORD
+    }
+    
+    response = make_request("POST", "/auth/login", json_data=login_data)
+    
+    if not response or response.status_code != 200:
+        print_error("Admin login failed")
+        return None
+    
+    try:
+        data = response.json()
+        token = data.get("token")  # Changed from "access_token" to "token"
+        if token:
+            print_success(f"Admin login successful, token received")
+            return token
+        else:
+            print_error("No token in response")
+            return None
+    except json.JSONDecodeError:
+        print_error("Invalid JSON response")
+        return None
+
+def test_get_all_stores(token):
+    """Test 2: GET /api/admin/stores - Should return all stores"""
+    print_test_header("Test 2: Get All Stores")
+    
+    headers = {"Authorization": f"Bearer {token}"}
+    response = make_request("GET", "/admin/stores", headers=headers)
+    
+    if not response or response.status_code != 200:
+        print_error("Failed to get stores")
+        return None
+    
+    try:
+        stores = response.json()
+        print_success(f"Retrieved {len(stores)} stores")
+        
+        if stores:
+            # Print first store info for debugging
+            first_store = stores[0]
+            print_info(f"First store: {first_store.get('name', 'N/A')} (ID: {first_store.get('store_id', 'N/A')}, Status: {first_store.get('status', 'N/A')})")
+            return first_store.get('store_id')
+        else:
+            print_error("No stores found")
+            return None
+            
+    except json.JSONDecodeError:
+        print_error("Invalid JSON response")
+        return None
+
+def test_get_store_detail(token, store_id):
+    """Test 3: GET /api/admin/stores/{store_id}/detail - Should return detailed store info"""
+    print_test_header("Test 3: Get Store Detail")
+    
+    headers = {"Authorization": f"Bearer {token}"}
+    response = make_request("GET", f"/admin/stores/{store_id}/detail", headers=headers)
+    
+    if not response or response.status_code != 200:
+        print_error("Failed to get store detail")
+        return False
+    
+    try:
+        detail = response.json()
+        
+        # Validate expected fields
+        required_fields = ["store", "owner", "products_count", "history"]
+        missing_fields = []
+        
+        for field in required_fields:
+            if field not in detail:
+                missing_fields.append(field)
+        
+        if missing_fields:
+            print_error(f"Missing required fields: {missing_fields}")
+            return False
+        
+        # Check store data
+        store = detail["store"]
+        owner = detail["owner"]
+        
+        print_success("Store detail retrieved successfully")
+        print_info(f"Store: {store.get('name', 'N/A')} (Status: {store.get('status', 'N/A')})")
+        print_info(f"Owner: {owner.get('name', 'N/A')} ({owner.get('email', 'N/A')})")
+        print_info(f"Products count: {detail['products_count']}")
+        print_info(f"History entries: {len(detail['history'])}")
+        
+        # Check if moderator_name is present when store is moderated
+        if store.get('moderated_by'):
+            if 'moderator_name' in detail:
+                print_info(f"Moderator: {detail['moderator_name']}")
+            else:
+                print_error("moderator_name field missing for moderated store")
+                return False
+        
+        return True
+        
+    except json.JSONDecodeError:
+        print_error("Invalid JSON response")
+        return False
+
+def test_add_moderator_comment(token, store_id):
+    """Test 4: PUT /api/admin/stores/{store_id}/comment - Should add moderator comment"""
+    print_test_header("Test 4: Add Moderator Comment")
+    
+    headers = {"Authorization": f"Bearer {token}"}
+    comment = "Тестовый комментарий модератора"
+    params = {"comment": comment}
+    
+    response = make_request("PUT", f"/admin/stores/{store_id}/comment", headers=headers, params=params)
+    
+    if not response or response.status_code != 200:
+        print_error("Failed to add moderator comment")
+        return False
+    
+    try:
+        result = response.json()
+        if result.get("message") == "Comment added":
+            print_success("Moderator comment added successfully")
+            return True
+        else:
+            print_error(f"Unexpected response: {result}")
+            return False
+            
+    except json.JSONDecodeError:
+        print_error("Invalid JSON response")
+        return False
+
+def test_get_store_history(token, store_id):
+    """Test 5: GET /api/admin/stores/{store_id}/history - Should return history with comment action"""
+    print_test_header("Test 5: Get Store History (After Comment)")
+    
+    headers = {"Authorization": f"Bearer {token}"}
+    response = make_request("GET", f"/admin/stores/{store_id}/history", headers=headers)
+    
+    if not response or response.status_code != 200:
+        print_error("Failed to get store history")
+        return False
+    
+    try:
+        history = response.json()
+        print_success(f"Retrieved {len(history)} history entries")
+        
+        # Check if comment action is in history
+        comment_found = False
+        for entry in history:
+            print_info(f"History: {entry.get('action', 'N/A')} by {entry.get('by_user_name', 'N/A')} - {entry.get('comment', 'N/A')}")
+            if entry.get('action') == 'comment':
+                comment_found = True
+                # Validate required fields
+                required_fields = ["by_user_name", "action", "comment", "created_at"]
+                missing_fields = [field for field in required_fields if field not in entry]
+                if missing_fields:
+                    print_error(f"Missing fields in history entry: {missing_fields}")
+                    return False
+        
+        if comment_found:
+            print_success("Comment action found in history")
+            return True
+        else:
+            print_error("Comment action not found in history")
+            return False
+            
+    except json.JSONDecodeError:
+        print_error("Invalid JSON response")
+        return False
+
+def test_reject_store(token, store_id):
+    """Test 6: PUT /api/admin/stores/{store_id}/reject - Should reject the store"""
+    print_test_header("Test 6: Reject Store")
+    
+    headers = {"Authorization": f"Bearer {token}"}
+    reason = "Неверный адрес"
+    params = {"reason": reason}
+    
+    response = make_request("PUT", f"/admin/stores/{store_id}/reject", headers=headers, params=params)
+    
+    if not response or response.status_code != 200:
+        print_error("Failed to reject store")
+        return False
+    
+    try:
+        result = response.json()
+        if result.get("message") == "Store rejected":
+            print_success("Store rejected successfully")
+            return True
+        else:
+            print_error(f"Unexpected response: {result}")
+            return False
+            
+    except json.JSONDecodeError:
+        print_error("Invalid JSON response")
+        return False
+
+def test_store_detail_after_rejection(token, store_id):
+    """Test 7: GET /api/admin/stores/{store_id}/detail - Should show rejection_reason field"""
+    print_test_header("Test 7: Get Store Detail (After Rejection)")
+    
+    headers = {"Authorization": f"Bearer {token}"}
+    response = make_request("GET", f"/admin/stores/{store_id}/detail", headers=headers)
+    
+    if not response or response.status_code != 200:
+        print_error("Failed to get store detail after rejection")
+        return False
+    
+    try:
+        detail = response.json()
+        store = detail["store"]
+        
+        # Check if status is rejected
+        if store.get("status") != "rejected":
+            print_error(f"Store status is {store.get('status')}, expected 'rejected'")
+            return False
+        
+        # Check if rejection_reason is present
+        if "rejection_reason" not in store:
+            print_error("rejection_reason field missing")
+            return False
+        
+        print_success(f"Store status: {store['status']}")
+        print_success(f"Rejection reason: {store['rejection_reason']}")
+        return True
+        
+    except json.JSONDecodeError:
+        print_error("Invalid JSON response")
+        return False
+
+def test_verify_store(token, store_id):
+    """Test 8: PUT /api/admin/stores/{store_id}/verify - Should verify the store"""
+    print_test_header("Test 8: Verify Store")
+    
+    headers = {"Authorization": f"Bearer {token}"}
+    comment = "Проверен после исправлений"
+    params = {"comment": comment}
+    
+    response = make_request("PUT", f"/admin/stores/{store_id}/verify", headers=headers, params=params)
+    
+    if not response or response.status_code != 200:
+        print_error("Failed to verify store")
+        return False
+    
+    try:
+        result = response.json()
+        if result.get("message") == "Store verified":
+            print_success("Store verified successfully")
+            return True
+        else:
+            print_error(f"Unexpected response: {result}")
+            return False
+            
+    except json.JSONDecodeError:
+        print_error("Invalid JSON response")
+        return False
+
+def test_final_store_history(token, store_id):
+    """Test 9: GET /api/admin/stores/{store_id}/history - Should show all actions"""
+    print_test_header("Test 9: Get Final Store History")
+    
+    headers = {"Authorization": f"Bearer {token}"}
+    response = make_request("GET", f"/admin/stores/{store_id}/history", headers=headers)
+    
+    if not response or response.status_code != 200:
+        print_error("Failed to get final store history")
+        return False
+    
+    try:
+        history = response.json()
+        print_success(f"Retrieved {len(history)} history entries")
+        
+        # Check for expected actions
+        expected_actions = ["comment", "rejected", "verified"]
+        found_actions = []
+        
+        for entry in history:
+            action = entry.get('action')
+            if action in expected_actions:
+                found_actions.append(action)
+            print_info(f"History: {action} by {entry.get('by_user_name', 'N/A')} at {entry.get('created_at', 'N/A')}")
+            if entry.get('comment'):
+                print_info(f"  Comment: {entry['comment']}")
+        
+        # Check if all expected actions are present
+        missing_actions = [action for action in expected_actions if action not in found_actions]
+        if missing_actions:
+            print_error(f"Missing actions in history: {missing_actions}")
+            return False
+        
+        print_success("All expected actions found in history: comment, rejected, verified")
+        return True
+        
+    except json.JSONDecodeError:
+        print_error("Invalid JSON response")
+        return False
+
+def test_final_store_detail(token, store_id):
+    """Test 10: Final validation - Check store detail shows moderation info"""
+    print_test_header("Test 10: Final Store Detail Validation")
+    
+    headers = {"Authorization": f"Bearer {token}"}
+    response = make_request("GET", f"/admin/stores/{store_id}/detail", headers=headers)
+    
+    if not response or response.status_code != 200:
+        print_error("Failed to get final store detail")
+        return False
+    
+    try:
+        detail = response.json()
+        store = detail["store"]
+        
+        # Validate final state
+        if store.get("status") != "verified":
+            print_error(f"Final store status is {store.get('status')}, expected 'verified'")
+            return False
+        
+        # Check moderation fields
+        moderation_fields = ["moderated_by", "moderated_at"]
+        missing_fields = [field for field in moderation_fields if field not in store]
+        if missing_fields:
+            print_error(f"Missing moderation fields: {missing_fields}")
+            return False
+        
+        # Check moderator_name in response
+        if "moderator_name" not in detail:
+            print_error("moderator_name field missing in detail response")
+            return False
+        
+        print_success(f"Final store status: {store['status']}")
+        print_success(f"Moderated by: {detail['moderator_name']}")
+        print_success(f"Moderated at: {store['moderated_at']}")
+        
+        return True
+        
+    except json.JSONDecodeError:
+        print_error("Invalid JSON response")
+        return False
+
+def main():
+    """Run all enhanced moderation endpoint tests"""
+    print("🚀 Starting Enhanced Admin Moderation Endpoints Testing")
+    print(f"Backend URL: {BASE_URL}")
+    
+    # Test results tracking
+    test_results = []
+    
+    # Test 1: Admin login
+    token = test_admin_login()
+    test_results.append(("Admin Login", token is not None))
+    
+    if not token:
+        print_error("Cannot proceed without admin token")
+        return False
+    
+    # Test 2: Get all stores
+    store_id = test_get_all_stores(token)
+    test_results.append(("Get All Stores", store_id is not None))
+    
+    if not store_id:
+        print_error("Cannot proceed without store ID")
+        return False
+    
+    # Test 3: Get store detail
+    result = test_get_store_detail(token, store_id)
+    test_results.append(("Get Store Detail", result))
+    
+    # Test 4: Add moderator comment
+    result = test_add_moderator_comment(token, store_id)
+    test_results.append(("Add Moderator Comment", result))
+    
+    # Test 5: Get store history (after comment)
+    result = test_get_store_history(token, store_id)
+    test_results.append(("Get Store History (Comment)", result))
+    
+    # Test 6: Reject store
+    result = test_reject_store(token, store_id)
+    test_results.append(("Reject Store", result))
+    
+    # Test 7: Get store detail (after rejection)
+    result = test_store_detail_after_rejection(token, store_id)
+    test_results.append(("Store Detail (After Rejection)", result))
+    
+    # Test 8: Verify store
+    result = test_verify_store(token, store_id)
+    test_results.append(("Verify Store", result))
+    
+    # Test 9: Get final store history
+    result = test_final_store_history(token, store_id)
+    test_results.append(("Final Store History", result))
+    
+    # Test 10: Final store detail validation
+    result = test_final_store_detail(token, store_id)
+    test_results.append(("Final Store Detail Validation", result))
+    
+    # Print summary
+    print_test_header("TEST SUMMARY")
+    
+    passed = 0
+    failed = 0
+    
+    for test_name, result in test_results:
+        if result:
+            print_success(f"{test_name}")
+            passed += 1
+        else:
+            print_error(f"{test_name}")
+            failed += 1
+    
+    print(f"\n📊 Results: {passed} passed, {failed} failed out of {len(test_results)} tests")
+    
+    if failed == 0:
+        print_success("🎉 All enhanced moderation endpoint tests passed!")
+        return True
+    else:
+        print_error(f"❌ {failed} test(s) failed")
+        return False
 
 if __name__ == "__main__":
-    tester = AdminPanelTester()
-    results = tester.run_all_tests()
-    
-    # Exit with error code if any tests failed
-    if not all(results.values()):
-        sys.exit(1)
+    success = main()
+    sys.exit(0 if success else 1)

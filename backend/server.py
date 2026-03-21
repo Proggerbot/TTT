@@ -50,6 +50,7 @@ class UserRole(str, Enum):
 class StoreStatus(str, Enum):
     PENDING = "pending"
     VERIFIED = "verified"
+    REJECTED = "rejected"
     BLOCKED = "blocked"
 
 class ProductStatus(str, Enum):
@@ -176,6 +177,13 @@ class Store(StoreBase):
     created_at: datetime
     updated_at: Optional[datetime] = None
     verified_at: Optional[datetime] = None
+    rejection_reason: Optional[str] = None
+    moderator_comment: Optional[str] = None
+    moderated_by: Optional[str] = None
+    moderated_at: Optional[datetime] = None
+    inn: Optional[str] = None
+    ogrn: Optional[str] = None
+    documents: List[str] = []
 
 class StoreUpdate(BaseModel):
     name: Optional[str] = None
@@ -2227,17 +2235,37 @@ async def get_pending_stores(request: Request):
     return [Store(**s) for s in stores]
 
 @api_router.put("/admin/stores/{store_id}/verify")
-async def verify_store(store_id: str, request: Request):
+async def verify_store(store_id: str, request: Request, comment: Optional[str] = None):
     """Verify a store (admin only)"""
-    await require_admin(request)
+    admin = await require_admin(request)
+    
+    now = datetime.now(timezone.utc)
+    update_data = {
+        "status": StoreStatus.VERIFIED,
+        "verified_at": now,
+        "moderated_by": admin["user_id"],
+        "moderated_at": now,
+    }
+    if comment:
+        update_data["moderator_comment"] = comment
     
     result = await db.stores.update_one(
         {"store_id": store_id},
-        {"$set": {"status": StoreStatus.VERIFIED, "verified_at": datetime.now(timezone.utc)}}
+        {"$set": update_data}
     )
     
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="Store not found")
+    
+    # Log history
+    await db.store_history.insert_one({
+        "store_id": store_id,
+        "action": "verified",
+        "by_user_id": admin["user_id"],
+        "by_user_name": admin.get("name", "Admin"),
+        "comment": comment,
+        "created_at": now,
+    })
     
     # Notify store owner
     store = await db.stores.find_one({"store_id": store_id}, {"_id": 0})
@@ -2249,25 +2277,163 @@ async def verify_store(store_id: str, request: Request):
             "message": "Поздравляем! Ваш магазин прошёл проверку и теперь виден покупателям.",
             "type": "system",
             "read": False,
-            "created_at": datetime.now(timezone.utc)
+            "created_at": now
         })
     
     return {"message": "Store verified"}
 
-@api_router.put("/admin/stores/{store_id}/block")
-async def block_store(store_id: str, request: Request):
-    """Block a store (admin only)"""
-    await require_admin(request)
+@api_router.put("/admin/stores/{store_id}/reject")
+async def reject_store(store_id: str, request: Request, reason: str = ""):
+    """Reject a store with reason (admin only)"""
+    admin = await require_admin(request)
     
+    now = datetime.now(timezone.utc)
     result = await db.stores.update_one(
         {"store_id": store_id},
-        {"$set": {"status": StoreStatus.BLOCKED}}
+        {"$set": {
+            "status": StoreStatus.REJECTED,
+            "rejection_reason": reason,
+            "moderated_by": admin["user_id"],
+            "moderated_at": now,
+        }}
     )
     
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="Store not found")
     
+    # Log history
+    await db.store_history.insert_one({
+        "store_id": store_id,
+        "action": "rejected",
+        "by_user_id": admin["user_id"],
+        "by_user_name": admin.get("name", "Admin"),
+        "comment": reason,
+        "created_at": now,
+    })
+    
+    # Notify store owner
+    store = await db.stores.find_one({"store_id": store_id}, {"_id": 0})
+    if store:
+        msg = f"Ваш магазин не прошёл модерацию."
+        if reason:
+            msg += f" Причина: {reason}"
+        await db.notifications.insert_one({
+            "notification_id": f"notif_{uuid.uuid4().hex[:12]}",
+            "user_id": store["owner_id"],
+            "title": "Магазин отклонён",
+            "message": msg,
+            "type": "system",
+            "read": False,
+            "created_at": now,
+        })
+    
+    return {"message": "Store rejected"}
+
+@api_router.put("/admin/stores/{store_id}/block")
+async def block_store(store_id: str, request: Request, reason: Optional[str] = None):
+    """Block a store (admin only)"""
+    admin = await require_admin(request)
+    
+    now = datetime.now(timezone.utc)
+    update_data: dict = {
+        "status": StoreStatus.BLOCKED,
+        "moderated_by": admin["user_id"],
+        "moderated_at": now,
+    }
+    if reason:
+        update_data["rejection_reason"] = reason
+    
+    result = await db.stores.update_one(
+        {"store_id": store_id},
+        {"$set": update_data}
+    )
+    
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Store not found")
+    
+    # Log history
+    await db.store_history.insert_one({
+        "store_id": store_id,
+        "action": "blocked",
+        "by_user_id": admin["user_id"],
+        "by_user_name": admin.get("name", "Admin"),
+        "comment": reason,
+        "created_at": now,
+    })
+    
     return {"message": "Store blocked"}
+
+@api_router.put("/admin/stores/{store_id}/comment")
+async def add_moderator_comment(store_id: str, request: Request, comment: str = ""):
+    """Add moderator comment to a store (admin only)"""
+    admin = await require_admin(request)
+    
+    now = datetime.now(timezone.utc)
+    result = await db.stores.update_one(
+        {"store_id": store_id},
+        {"$set": {"moderator_comment": comment, "moderated_by": admin["user_id"], "moderated_at": now}}
+    )
+    
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Store not found")
+    
+    # Log history
+    await db.store_history.insert_one({
+        "store_id": store_id,
+        "action": "comment",
+        "by_user_id": admin["user_id"],
+        "by_user_name": admin.get("name", "Admin"),
+        "comment": comment,
+        "created_at": now,
+    })
+    
+    return {"message": "Comment added"}
+
+@api_router.get("/admin/stores/{store_id}/history")
+async def get_store_history(store_id: str, request: Request):
+    """Get moderation history for a store (admin only)"""
+    await require_admin(request)
+    
+    history = await db.store_history.find(
+        {"store_id": store_id},
+        {"_id": 0}
+    ).sort("created_at", -1).to_list(100)
+    
+    return history
+
+@api_router.get("/admin/stores/{store_id}/detail")
+async def get_admin_store_detail(store_id: str, request: Request):
+    """Get full store detail for admin moderation"""
+    await require_admin(request)
+    
+    store = await db.stores.find_one({"store_id": store_id}, {"_id": 0})
+    if not store:
+        raise HTTPException(status_code=404, detail="Store not found")
+    
+    # Get owner info
+    owner = await db.users.find_one({"user_id": store["owner_id"]}, {"_id": 0, "password_hash": 0})
+    
+    # Get products count
+    products_count = await db.products.count_documents({"store_id": store_id})
+    
+    # Get history
+    history = await db.store_history.find(
+        {"store_id": store_id}, {"_id": 0}
+    ).sort("created_at", -1).to_list(50)
+    
+    # Get moderator name
+    moderator_name = None
+    if store.get("moderated_by"):
+        moderator = await db.users.find_one({"user_id": store["moderated_by"]}, {"_id": 0, "name": 1})
+        moderator_name = moderator["name"] if moderator else None
+    
+    return {
+        "store": store,
+        "owner": owner,
+        "products_count": products_count,
+        "history": history,
+        "moderator_name": moderator_name,
+    }
 
 @api_router.get("/admin/users", response_model=List[User])
 async def get_all_users(request: Request, limit: int = 100, offset: int = 0):

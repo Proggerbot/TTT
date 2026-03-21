@@ -145,8 +145,16 @@ export const adminAPI = {
   getDashboard: () => api.get('/admin/dashboard'),
   getPendingStores: () => api.get('/admin/stores/pending'),
   getStores: (params?: any) => api.get('/admin/stores', { params }),
-  verifyStore: (id: string) => api.put(`/admin/stores/${id}/verify`),
-  blockStore: (id: string) => api.put(`/admin/stores/${id}/block`),
+  getStoreDetail: (id: string) => api.get(`/admin/stores/${id}/detail`),
+  getStoreHistory: (id: string) => api.get(`/admin/stores/${id}/history`),
+  verifyStore: (id: string, comment?: string) =>
+    api.put(`/admin/stores/${id}/verify`, null, { params: { comment: comment || undefined } }),
+  rejectStore: (id: string, reason: string) =>
+    api.put(`/admin/stores/${id}/reject`, null, { params: { reason } }),
+  blockStore: (id: string, reason?: string) =>
+    api.put(`/admin/stores/${id}/block`, null, { params: { reason: reason || undefined } }),
+  addComment: (id: string, comment: string) =>
+    api.put(`/admin/stores/${id}/comment`, null, { params: { comment } }),
   getUsers: (params?: any) => api.get('/admin/users', { params }),
   updateUserRole: (id: string, role: string) =>
     api.put(`/admin/users/${id}/role`, null, { params: { role } }),
