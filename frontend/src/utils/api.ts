@@ -144,11 +144,14 @@ export const reportsAPI = {
 export const adminAPI = {
   getDashboard: () => api.get('/admin/dashboard'),
   getPendingStores: () => api.get('/admin/stores/pending'),
+  getStores: (params?: any) => api.get('/admin/stores', { params }),
   verifyStore: (id: string) => api.put(`/admin/stores/${id}/verify`),
   blockStore: (id: string) => api.put(`/admin/stores/${id}/block`),
   getUsers: (params?: any) => api.get('/admin/users', { params }),
   updateUserRole: (id: string, role: string) =>
     api.put(`/admin/users/${id}/role`, null, { params: { role } }),
+  getReviews: (params?: any) => api.get('/admin/reviews', { params }),
+  deleteReview: (id: string) => api.delete(`/admin/reviews/${id}`),
 };
 
 // Wishlist API

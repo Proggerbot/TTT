@@ -1,385 +1,359 @@
 #!/usr/bin/env python3
-"""
-Backend Testing Script for Distance Calculation in Product Endpoints
-Tests the specific scenarios requested in the review.
-"""
 
 import requests
 import json
 import sys
-from typing import Dict, Any, Optional
+from datetime import datetime
 
-# Backend URL from frontend .env
-BACKEND_URL = "https://geo-store-finder.preview.emergentagent.com/api"
+# Configuration
+BASE_URL = "https://geo-store-finder.preview.emergentagent.com/api"
+ADMIN_EMAIL = "admin@nameste.ru"
+ADMIN_PASSWORD = "admin123"
 
-# Test coordinates (Moscow)
-TEST_LAT = 55.7558
-TEST_LNG = 37.6173
-
-class TestRunner:
+class AdminPanelTester:
     def __init__(self):
         self.session = requests.Session()
-        self.test_results = []
+        self.admin_token = None
+        self.admin_user_id = None
         
-    def log_test(self, test_name: str, success: bool, details: str):
-        """Log test result"""
-        status = "✅ PASS" if success else "❌ FAIL"
-        print(f"{status}: {test_name}")
-        if details:
-            print(f"   Details: {details}")
-        self.test_results.append({
-            "test": test_name,
-            "success": success,
-            "details": details
-        })
+    def log(self, message, level="INFO"):
+        timestamp = datetime.now().strftime("%H:%M:%S")
+        print(f"[{timestamp}] {level}: {message}")
         
-    def test_recent_products_with_coordinates(self):
-        """Test GET /api/products/recent with user coordinates - should have distance field"""
+    def test_admin_login(self):
+        """Test admin login with default credentials"""
+        self.log("Testing admin login...")
+        
+        login_data = {
+            "email": ADMIN_EMAIL,
+            "password": ADMIN_PASSWORD
+        }
+        
         try:
-            url = f"{BACKEND_URL}/products/recent"
-            params = {
-                "limit": 5,
-                "user_lat": TEST_LAT,
-                "user_lng": TEST_LNG
-            }
+            response = self.session.post(f"{BASE_URL}/auth/login", json=login_data)
+            self.log(f"Login response status: {response.status_code}")
             
-            response = self.session.get(url, params=params)
-            
-            if response.status_code != 200:
-                self.log_test(
-                    "Recent products with coordinates - API response",
-                    False,
-                    f"Expected 200, got {response.status_code}: {response.text}"
-                )
-                return
+            if response.status_code == 200:
+                data = response.json()
+                self.admin_token = data.get("token")
+                self.admin_user_id = data.get("user", {}).get("user_id")
                 
-            data = response.json()
-            
-            if not isinstance(data, list):
-                self.log_test(
-                    "Recent products with coordinates - Response format",
-                    False,
-                    f"Expected list, got {type(data)}"
-                )
-                return
-                
-            if len(data) == 0:
-                self.log_test(
-                    "Recent products with coordinates - Data availability",
-                    False,
-                    "No products returned - need products with stores that have coordinates"
-                )
-                return
-                
-            # Check each product for distance field
-            products_with_distance = 0
-            products_with_valid_distance = 0
-            
-            for i, product in enumerate(data):
-                if "distance" in product:
-                    products_with_distance += 1
-                    distance = product["distance"]
-                    
-                    if distance is not None:
-                        if isinstance(distance, (int, float)) and distance >= 0:
-                            products_with_valid_distance += 1
-                        else:
-                            self.log_test(
-                                f"Recent products with coordinates - Product {i+1} distance validation",
-                                False,
-                                f"Invalid distance value: {distance} (type: {type(distance)})"
-                            )
-                            return
-                            
-            self.log_test(
-                "Recent products with coordinates - Distance field presence",
-                products_with_distance == len(data),
-                f"{products_with_distance}/{len(data)} products have distance field"
-            )
-            
-            self.log_test(
-                "Recent products with coordinates - Valid distance values",
-                products_with_valid_distance > 0,
-                f"{products_with_valid_distance}/{len(data)} products have valid distance values (non-null, numeric, >=0)"
-            )
-            
-        except Exception as e:
-            self.log_test(
-                "Recent products with coordinates - Exception",
-                False,
-                f"Exception occurred: {str(e)}"
-            )
-            
-    def test_recent_products_without_coordinates(self):
-        """Test GET /api/products/recent without coordinates - should NOT have distance field or have null distance"""
-        try:
-            url = f"{BACKEND_URL}/products/recent"
-            params = {"limit": 5}
-            
-            response = self.session.get(url, params=params)
-            
-            if response.status_code != 200:
-                self.log_test(
-                    "Recent products without coordinates - API response",
-                    False,
-                    f"Expected 200, got {response.status_code}: {response.text}"
-                )
-                return
-                
-            data = response.json()
-            
-            if not isinstance(data, list):
-                self.log_test(
-                    "Recent products without coordinates - Response format",
-                    False,
-                    f"Expected list, got {type(data)}"
-                )
-                return
-                
-            if len(data) == 0:
-                self.log_test(
-                    "Recent products without coordinates - Data availability",
-                    False,
-                    "No products returned"
-                )
-                return
-                
-            # Check that distance is null or not present
-            all_distances_null = True
-            for i, product in enumerate(data):
-                if "distance" in product and product["distance"] is not None:
-                    all_distances_null = False
-                    self.log_test(
-                        f"Recent products without coordinates - Product {i+1} distance should be null",
-                        False,
-                        f"Product has non-null distance: {product['distance']}"
-                    )
-                    return
-                    
-            self.log_test(
-                "Recent products without coordinates - Distance field handling",
-                all_distances_null,
-                f"All {len(data)} products have null or missing distance field as expected"
-            )
-            
-        except Exception as e:
-            self.log_test(
-                "Recent products without coordinates - Exception",
-                False,
-                f"Exception occurred: {str(e)}"
-            )
-            
-    def test_search_products_with_distance_sort(self):
-        """Test GET /api/products/search with distance sorting"""
-        try:
-            url = f"{BACKEND_URL}/products/search"
-            params = {
-                "q": "масло",
-                "user_lat": TEST_LAT,
-                "user_lng": TEST_LNG,
-                "sort_by": "distance"
-            }
-            
-            response = self.session.get(url, params=params)
-            
-            if response.status_code != 200:
-                self.log_test(
-                    "Search products with distance sort - API response",
-                    False,
-                    f"Expected 200, got {response.status_code}: {response.text}"
-                )
-                return
-                
-            data = response.json()
-            
-            if not isinstance(data, list):
-                self.log_test(
-                    "Search products with distance sort - Response format",
-                    False,
-                    f"Expected list, got {type(data)}"
-                )
-                return
-                
-            if len(data) == 0:
-                self.log_test(
-                    "Search products with distance sort - Data availability",
-                    False,
-                    "No search results returned for 'масло'"
-                )
-                return
-                
-            # Check distance field and sorting
-            products_with_distance = 0
-            products_with_valid_distance = 0
-            distances = []
-            
-            for i, product in enumerate(data):
-                if "distance" in product:
-                    products_with_distance += 1
-                    distance = product["distance"]
-                    
-                    if distance is not None:
-                        if isinstance(distance, (int, float)) and distance >= 0:
-                            products_with_valid_distance += 1
-                            distances.append(distance)
-                        else:
-                            self.log_test(
-                                f"Search products with distance sort - Product {i+1} distance validation",
-                                False,
-                                f"Invalid distance value: {distance} (type: {type(distance)})"
-                            )
-                            return
-                    else:
-                        distances.append(float('inf'))  # null distances should be at the end
-                        
-            self.log_test(
-                "Search products with distance sort - Distance field presence",
-                products_with_distance == len(data),
-                f"{products_with_distance}/{len(data)} products have distance field"
-            )
-            
-            self.log_test(
-                "Search products with distance sort - Valid distance values",
-                products_with_valid_distance > 0,
-                f"{products_with_valid_distance}/{len(data)} products have valid distance values"
-            )
-            
-            # Check if results are sorted by distance (ascending)
-            if len(distances) > 1:
-                is_sorted = all(distances[i] <= distances[i+1] for i in range(len(distances)-1))
-                self.log_test(
-                    "Search products with distance sort - Distance sorting",
-                    is_sorted,
-                    f"Distances: {distances[:5]}{'...' if len(distances) > 5 else ''} - {'Sorted' if is_sorted else 'Not sorted'}"
-                )
+                if self.admin_token:
+                    # Set authorization header for future requests
+                    self.session.headers.update({
+                        "Authorization": f"Bearer {self.admin_token}"
+                    })
+                    self.log("✅ Admin login successful")
+                    self.log(f"Admin user ID: {self.admin_user_id}")
+                    return True
+                else:
+                    self.log("❌ No access token in login response")
+                    return False
             else:
-                self.log_test(
-                    "Search products with distance sort - Distance sorting",
-                    True,
-                    f"Only {len(distances)} result(s), sorting not applicable"
-                )
+                self.log(f"❌ Login failed with status {response.status_code}")
+                self.log(f"Response: {response.text}")
+                return False
                 
         except Exception as e:
-            self.log_test(
-                "Search products with distance sort - Exception",
-                False,
-                f"Exception occurred: {str(e)}"
-            )
-            
-    def test_search_products_without_coordinates(self):
-        """Test GET /api/products/search without coordinates - distance should be null"""
+            self.log(f"❌ Login request failed: {str(e)}", "ERROR")
+            return False
+    
+    def test_admin_dashboard(self):
+        """Test GET /api/admin/dashboard"""
+        self.log("Testing admin dashboard endpoint...")
+        
         try:
-            url = f"{BACKEND_URL}/products/search"
-            params = {"q": "масло"}
+            response = self.session.get(f"{BASE_URL}/admin/dashboard")
+            self.log(f"Dashboard response status: {response.status_code}")
             
-            response = self.session.get(url, params=params)
-            
-            if response.status_code != 200:
-                self.log_test(
-                    "Search products without coordinates - API response",
-                    False,
-                    f"Expected 200, got {response.status_code}: {response.text}"
-                )
-                return
+            if response.status_code == 200:
+                data = response.json()
                 
-            data = response.json()
-            
-            if not isinstance(data, list):
-                self.log_test(
-                    "Search products without coordinates - Response format",
-                    False,
-                    f"Expected list, got {type(data)}"
-                )
-                return
+                # Validate required structure
+                required_keys = ["metrics", "charts", "recent_stores", "recent_reports", "recent_reviews"]
+                missing_keys = [key for key in required_keys if key not in data]
                 
-            if len(data) == 0:
-                self.log_test(
-                    "Search products without coordinates - Data availability",
-                    False,
-                    "No search results returned for 'масло'"
-                )
-                return
+                if missing_keys:
+                    self.log(f"❌ Dashboard missing keys: {missing_keys}")
+                    return False
                 
-            # Check that distance is null
-            all_distances_null = True
-            for i, product in enumerate(data):
-                if "distance" in product and product["distance"] is not None:
-                    all_distances_null = False
-                    self.log_test(
-                        f"Search products without coordinates - Product {i+1} distance should be null",
-                        False,
-                        f"Product has non-null distance: {product['distance']}"
-                    )
-                    return
+                # Validate metrics structure
+                metrics = data.get("metrics", {})
+                expected_metrics = {
+                    "stores": ["total", "verified", "pending", "blocked"],
+                    "users": ["total", "active_24h"],
+                    "products": ["total"],
+                    "searches": ["today"]
+                }
+                
+                for section, fields in expected_metrics.items():
+                    if section not in metrics:
+                        self.log(f"❌ Missing metrics section: {section}")
+                        return False
                     
-            self.log_test(
-                "Search products without coordinates - Distance field handling",
-                all_distances_null,
-                f"All {len(data)} products have null or missing distance field as expected"
-            )
-            
+                    for field in fields:
+                        if field not in metrics[section]:
+                            self.log(f"❌ Missing field {field} in metrics.{section}")
+                            return False
+                
+                # Validate charts structure
+                charts = data.get("charts", {})
+                if "store_registrations" not in charts or "search_queries" not in charts:
+                    self.log("❌ Missing charts data")
+                    return False
+                
+                # Check if charts have 7 items each
+                store_reg = charts.get("store_registrations", [])
+                search_queries = charts.get("search_queries", [])
+                
+                if len(store_reg) != 7:
+                    self.log(f"❌ Store registrations chart should have 7 items, got {len(store_reg)}")
+                    return False
+                    
+                if len(search_queries) != 7:
+                    self.log(f"❌ Search queries chart should have 7 items, got {len(search_queries)}")
+                    return False
+                
+                self.log("✅ Admin dashboard endpoint working correctly")
+                self.log(f"Metrics: {json.dumps(metrics, indent=2)}")
+                self.log(f"Charts data points: store_registrations={len(store_reg)}, search_queries={len(search_queries)}")
+                return True
+                
+            else:
+                self.log(f"❌ Dashboard request failed with status {response.status_code}")
+                self.log(f"Response: {response.text}")
+                return False
+                
         except Exception as e:
-            self.log_test(
-                "Search products without coordinates - Exception",
-                False,
-                f"Exception occurred: {str(e)}"
-            )
+            self.log(f"❌ Dashboard request failed: {str(e)}", "ERROR")
+            return False
+    
+    def test_admin_stores_with_status(self):
+        """Test GET /api/admin/stores?status=pending"""
+        self.log("Testing admin stores with status filter...")
+        
+        try:
+            response = self.session.get(f"{BASE_URL}/admin/stores?status=pending")
+            self.log(f"Stores (pending) response status: {response.status_code}")
             
+            if response.status_code == 200:
+                data = response.json()
+                self.log(f"✅ Admin stores (pending) endpoint working - returned {len(data)} stores")
+                
+                # Validate structure if there are stores
+                if data:
+                    store = data[0]
+                    required_fields = ["store_id", "name", "status"]
+                    missing_fields = [field for field in required_fields if field not in store]
+                    
+                    if missing_fields:
+                        self.log(f"❌ Store object missing fields: {missing_fields}")
+                        return False
+                    
+                    # Check if all returned stores have pending status
+                    non_pending = [s for s in data if s.get("status") != "pending"]
+                    if non_pending:
+                        self.log(f"❌ Found {len(non_pending)} non-pending stores in pending filter")
+                        return False
+                
+                return True
+                
+            else:
+                self.log(f"❌ Stores (pending) request failed with status {response.status_code}")
+                self.log(f"Response: {response.text}")
+                return False
+                
+        except Exception as e:
+            self.log(f"❌ Stores (pending) request failed: {str(e)}", "ERROR")
+            return False
+    
+    def test_admin_stores_all(self):
+        """Test GET /api/admin/stores"""
+        self.log("Testing admin stores (all) endpoint...")
+        
+        try:
+            response = self.session.get(f"{BASE_URL}/admin/stores")
+            self.log(f"Stores (all) response status: {response.status_code}")
+            
+            if response.status_code == 200:
+                data = response.json()
+                self.log(f"✅ Admin stores (all) endpoint working - returned {len(data)} stores")
+                return True
+                
+            else:
+                self.log(f"❌ Stores (all) request failed with status {response.status_code}")
+                self.log(f"Response: {response.text}")
+                return False
+                
+        except Exception as e:
+            self.log(f"❌ Stores (all) request failed: {str(e)}", "ERROR")
+            return False
+    
+    def test_admin_reviews(self):
+        """Test GET /api/admin/reviews"""
+        self.log("Testing admin reviews endpoint...")
+        
+        try:
+            response = self.session.get(f"{BASE_URL}/admin/reviews")
+            self.log(f"Reviews response status: {response.status_code}")
+            
+            if response.status_code == 200:
+                data = response.json()
+                self.log(f"✅ Admin reviews endpoint working - returned {len(data)} reviews")
+                
+                # Validate enriched data structure if there are reviews
+                if data:
+                    review = data[0]
+                    required_fields = ["store_name", "user_name"]
+                    missing_fields = [field for field in required_fields if field not in review]
+                    
+                    if missing_fields:
+                        self.log(f"❌ Review object missing enriched fields: {missing_fields}")
+                        return False
+                    
+                    self.log(f"Sample review enriched data: store_name='{review.get('store_name')}', user_name='{review.get('user_name')}'")
+                
+                return True
+                
+            else:
+                self.log(f"❌ Reviews request failed with status {response.status_code}")
+                self.log(f"Response: {response.text}")
+                return False
+                
+        except Exception as e:
+            self.log(f"❌ Reviews request failed: {str(e)}", "ERROR")
+            return False
+    
+    def test_admin_users(self):
+        """Test GET /api/admin/users"""
+        self.log("Testing admin users endpoint...")
+        
+        try:
+            response = self.session.get(f"{BASE_URL}/admin/users")
+            self.log(f"Users response status: {response.status_code}")
+            
+            if response.status_code == 200:
+                data = response.json()
+                self.log(f"✅ Admin users endpoint working - returned {len(data)} users")
+                
+                # Validate structure if there are users
+                if data:
+                    user = data[0]
+                    required_fields = ["user_id", "email", "name", "role"]
+                    missing_fields = [field for field in required_fields if field not in user]
+                    
+                    if missing_fields:
+                        self.log(f"❌ User object missing fields: {missing_fields}")
+                        return False
+                    
+                    # Check that password_hash is not included
+                    if "password_hash" in user:
+                        self.log("❌ User object contains password_hash (security issue)")
+                        return False
+                
+                return True
+                
+            else:
+                self.log(f"❌ Users request failed with status {response.status_code}")
+                self.log(f"Response: {response.text}")
+                return False
+                
+        except Exception as e:
+            self.log(f"❌ Users request failed: {str(e)}", "ERROR")
+            return False
+    
+    def test_admin_role_update(self):
+        """Test PUT /api/admin/users/{user_id}/role (if we have a non-admin user)"""
+        self.log("Testing admin role update endpoint...")
+        
+        try:
+            # First get all users to find a non-admin user
+            response = self.session.get(f"{BASE_URL}/admin/users")
+            if response.status_code != 200:
+                self.log("❌ Cannot get users list for role update test")
+                return False
+            
+            users = response.json()
+            non_admin_user = None
+            
+            for user in users:
+                if user.get("role") != "admin" and user.get("user_id") != self.admin_user_id:
+                    non_admin_user = user
+                    break
+            
+            if not non_admin_user:
+                self.log("⚠️ No non-admin user found to test role update - skipping test")
+                return True
+            
+            user_id = non_admin_user["user_id"]
+            original_role = non_admin_user["role"]
+            
+            # Test updating role to buyer (should be safe)
+            response = self.session.put(f"{BASE_URL}/admin/users/{user_id}/role?role=buyer")
+            self.log(f"Role update response status: {response.status_code}")
+            
+            if response.status_code == 200:
+                # Restore original role
+                restore_response = self.session.put(f"{BASE_URL}/admin/users/{user_id}/role?role={original_role}")
+                if restore_response.status_code == 200:
+                    self.log("✅ Admin role update endpoint working correctly")
+                    return True
+                else:
+                    self.log(f"⚠️ Role update worked but failed to restore original role: {restore_response.status_code}")
+                    return True
+            else:
+                self.log(f"❌ Role update failed with status {response.status_code}")
+                self.log(f"Response: {response.text}")
+                return False
+                
+        except Exception as e:
+            self.log(f"❌ Role update request failed: {str(e)}", "ERROR")
+            return False
+    
     def run_all_tests(self):
-        """Run all distance calculation tests"""
-        print("=" * 80)
-        print("DISTANCE CALCULATION TESTING - PRODUCT ENDPOINTS")
-        print("=" * 80)
-        print(f"Backend URL: {BACKEND_URL}")
-        print(f"Test coordinates: {TEST_LAT}, {TEST_LNG} (Moscow)")
-        print()
+        """Run all admin panel tests"""
+        self.log("=== STARTING ADMIN PANEL TESTING ===")
+        self.log(f"Backend URL: {BASE_URL}")
         
-        # Test 1: Recent products with coordinates
-        print("Test 1: GET /api/products/recent with user coordinates")
-        print("-" * 50)
-        self.test_recent_products_with_coordinates()
-        print()
+        results = {}
         
-        # Test 2: Recent products without coordinates  
-        print("Test 2: GET /api/products/recent without coordinates")
-        print("-" * 50)
-        self.test_recent_products_without_coordinates()
-        print()
+        # Test admin login first
+        results["admin_login"] = self.test_admin_login()
         
-        # Test 3: Search products with distance sorting
-        print("Test 3: GET /api/products/search with distance sorting")
-        print("-" * 50)
-        self.test_search_products_with_distance_sort()
-        print()
+        if not results["admin_login"]:
+            self.log("❌ Cannot proceed without admin authentication")
+            return results
         
-        # Test 4: Search products without coordinates
-        print("Test 4: GET /api/products/search without coordinates")
-        print("-" * 50)
-        self.test_search_products_without_coordinates()
-        print()
+        # Test all admin endpoints
+        results["admin_dashboard"] = self.test_admin_dashboard()
+        results["admin_stores_pending"] = self.test_admin_stores_with_status()
+        results["admin_stores_all"] = self.test_admin_stores_all()
+        results["admin_reviews"] = self.test_admin_reviews()
+        results["admin_users"] = self.test_admin_users()
+        results["admin_role_update"] = self.test_admin_role_update()
         
         # Summary
-        print("=" * 80)
-        print("TEST SUMMARY")
-        print("=" * 80)
+        self.log("=== TEST RESULTS SUMMARY ===")
+        passed = sum(1 for result in results.values() if result)
+        total = len(results)
         
-        passed = sum(1 for result in self.test_results if result["success"])
-        total = len(self.test_results)
+        for test_name, result in results.items():
+            status = "✅ PASS" if result else "❌ FAIL"
+            self.log(f"{test_name}: {status}")
         
-        print(f"Tests passed: {passed}/{total}")
+        self.log(f"Overall: {passed}/{total} tests passed")
         
         if passed == total:
-            print("🎉 ALL TESTS PASSED - Distance calculation working correctly!")
+            self.log("🎉 ALL ADMIN PANEL TESTS PASSED!")
         else:
-            print("⚠️  SOME TESTS FAILED - Issues found with distance calculation")
-            print("\nFailed tests:")
-            for result in self.test_results:
-                if not result["success"]:
-                    print(f"  - {result['test']}: {result['details']}")
-                    
-        return passed == total
+            self.log("⚠️ Some admin panel tests failed")
+        
+        return results
 
 if __name__ == "__main__":
-    runner = TestRunner()
-    success = runner.run_all_tests()
-    sys.exit(0 if success else 1)
+    tester = AdminPanelTester()
+    results = tester.run_all_tests()
+    
+    # Exit with error code if any tests failed
+    if not all(results.values()):
+        sys.exit(1)

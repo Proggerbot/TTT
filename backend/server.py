@@ -2292,6 +2292,62 @@ async def update_user_role(user_id: str, role: UserRole, request: Request):
     
     return {"message": f"User role updated to {role}"}
 
+@api_router.get("/admin/reviews")
+async def get_admin_reviews(request: Request, limit: int = 50, offset: int = 0):
+    """Get all reviews for admin moderation"""
+    await require_admin(request)
+    
+    reviews = await db.reviews.find({}, {"_id": 0}).sort("created_at", -1).skip(offset).limit(limit).to_list(limit)
+    
+    result = []
+    for rv in reviews:
+        store = await db.stores.find_one({"store_id": rv.get("store_id")}, {"_id": 0, "name": 1})
+        user = await db.users.find_one({"user_id": rv.get("user_id")}, {"_id": 0, "name": 1})
+        rv["store_name"] = store["name"] if store else "Неизвестный"
+        rv["user_name"] = user["name"] if user else rv.get("user_name", "Аноним")
+        result.append(rv)
+    
+    return result
+
+@api_router.delete("/admin/reviews/{review_id}")
+async def delete_review_admin(review_id: str, request: Request):
+    """Delete a review (admin only)"""
+    await require_admin(request)
+    
+    review = await db.reviews.find_one({"review_id": review_id})
+    if not review:
+        raise HTTPException(status_code=404, detail="Review not found")
+    
+    await db.reviews.delete_one({"review_id": review_id})
+    
+    # Recalculate store rating
+    all_reviews = await db.reviews.find({"store_id": review["store_id"]}, {"_id": 0, "rating": 1}).to_list(1000)
+    if all_reviews:
+        avg_rating = sum(r["rating"] for r in all_reviews) / len(all_reviews)
+        await db.stores.update_one(
+            {"store_id": review["store_id"]},
+            {"$set": {"rating": round(avg_rating, 1), "reviews_count": len(all_reviews)}}
+        )
+    else:
+        await db.stores.update_one(
+            {"store_id": review["store_id"]},
+            {"$set": {"rating": 0, "reviews_count": 0}}
+        )
+    
+    return {"message": "Review deleted"}
+
+@api_router.get("/admin/stores")
+async def get_admin_stores(request: Request, status: Optional[str] = None, limit: int = 50, offset: int = 0):
+    """Get all stores for admin with optional status filter"""
+    await require_admin(request)
+    
+    query = {}
+    if status:
+        query["status"] = status
+    
+    stores = await db.stores.find(query, {"_id": 0}).sort("created_at", -1).skip(offset).limit(limit).to_list(limit)
+    return [Store(**s) for s in stores]
+
 # ==================== WISHLIST ГОРОДА ====================
 
 @api_router.get("/wishlist")
