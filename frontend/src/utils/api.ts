@@ -160,6 +160,16 @@ export const adminAPI = {
     api.put(`/admin/users/${id}/role`, null, { params: { role } }),
   getReviews: (params?: any) => api.get('/admin/reviews', { params }),
   deleteReview: (id: string) => api.delete(`/admin/reviews/${id}`),
+  // Product moderation
+  getProducts: (params?: any) => api.get('/admin/products', { params }),
+  getProductDetail: (id: string) => api.get(`/admin/products/${id}/detail`),
+  unpublishProduct: (id: string, reason: string) =>
+    api.put(`/admin/products/${id}/unpublish`, null, { params: { reason } }),
+  publishProduct: (id: string) => api.put(`/admin/products/${id}/publish`),
+  deleteProduct: (id: string, reason?: string) =>
+    api.delete(`/admin/products/${id}`, { params: { reason: reason || undefined } }),
+  notifyStoreAboutProduct: (id: string, message: string) =>
+    api.post(`/admin/products/${id}/notify`, null, { params: { message } }),
 };
 
 // Wishlist API

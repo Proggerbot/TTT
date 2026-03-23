@@ -60,6 +60,11 @@ class ProductStatus(str, Enum):
     COMING_SOON = "coming_soon"
     OUT_OF_STOCK = "out_of_stock"
 
+class ModerationStatus(str, Enum):
+    PUBLISHED = "published"
+    ON_MODERATION = "on_moderation"
+    REJECTED = "rejected"
+
 class PaymentMethod(str, Enum):
     CASH = "cash"
     CARD = "card"
@@ -231,6 +236,9 @@ class Product(ProductBase):
     updated_at: Optional[datetime] = None
     is_promoted: bool = False
     promotion_type: Optional[str] = None
+    moderation_status: str = "published"
+    rejection_reason: Optional[str] = None
+    reports_count: int = 0
 
 class ProductUpdate(BaseModel):
     name: Optional[str] = None
@@ -1389,6 +1397,23 @@ async def create_product(data: ProductCreate, request: Request):
     """Create a new product (store only)"""
     store = await require_store(request)
     
+    # Duplicate check: same store + same name + same brand
+    dup_query: dict = {
+        "store_id": store["store_id"],
+        "name": {"$regex": f"^{data.name.strip()}$", "$options": "i"},
+    }
+    if data.brand:
+        dup_query["brand"] = {"$regex": f"^{data.brand.strip()}$", "$options": "i"}
+    if data.manufacturer:
+        dup_query["manufacturer"] = {"$regex": f"^{data.manufacturer.strip()}$", "$options": "i"}
+    
+    existing = await db.products.find_one(dup_query)
+    if existing:
+        raise HTTPException(
+            status_code=409,
+            detail="Товар с таким названием и производителем уже существует в вашем магазине"
+        )
+    
     product_id = f"prod_{uuid.uuid4().hex[:12]}"
     now = datetime.now(timezone.utc)
     
@@ -1399,7 +1424,9 @@ async def create_product(data: ProductCreate, request: Request):
         "views_count": 0,
         "likes_count": 0,
         "created_at": now,
-        "updated_at": now
+        "updated_at": now,
+        "moderation_status": "published",
+        "reports_count": 0,
     }
     
     await db.products.insert_one(product_doc)
@@ -2513,6 +2540,209 @@ async def get_admin_stores(request: Request, status: Optional[str] = None, limit
     
     stores = await db.stores.find(query, {"_id": 0}).sort("created_at", -1).skip(offset).limit(limit).to_list(limit)
     return [Store(**s) for s in stores]
+
+# ==================== ADMIN PRODUCT MODERATION ====================
+
+@api_router.get("/admin/products")
+async def get_admin_products(
+    request: Request,
+    moderation_status: Optional[str] = None,
+    category_id: Optional[str] = None,
+    has_reports: Optional[bool] = None,
+    sort_by: str = "created_at",
+    limit: int = 50,
+    offset: int = 0
+):
+    """Get all products for admin with filters"""
+    await require_admin(request)
+    
+    query: dict = {}
+    if moderation_status:
+        query["moderation_status"] = moderation_status
+    if category_id:
+        query["category_id"] = category_id
+    if has_reports:
+        query["reports_count"] = {"$gt": 0}
+    
+    sort_field = sort_by if sort_by in ["created_at", "reports_count", "views_count", "price"] else "created_at"
+    sort_dir = 1 if sort_by == "price" else -1
+    
+    products = await db.products.find(query, {"_id": 0}).sort(sort_field, sort_dir).skip(offset).limit(limit).to_list(limit)
+    
+    result = []
+    for p in products:
+        store = await db.stores.find_one({"store_id": p.get("store_id")}, {"_id": 0, "name": 1, "address": 1})
+        p["store_name"] = store["name"] if store else "Неизвестный"
+        p["store_city"] = store.get("address", {}).get("city", "") if store else ""
+        p.setdefault("moderation_status", "published")
+        p.setdefault("reports_count", 0)
+        result.append(p)
+    
+    return result
+
+@api_router.get("/admin/products/{product_id}/detail")
+async def get_admin_product_detail(product_id: str, request: Request):
+    """Get full product detail for admin moderation"""
+    await require_admin(request)
+    
+    product = await db.products.find_one({"product_id": product_id}, {"_id": 0})
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
+    
+    store = await db.stores.find_one({"store_id": product["store_id"]}, {"_id": 0})
+    category = await db.categories.find_one({"category_id": product.get("category_id")}, {"_id": 0, "name": 1})
+    
+    reports = await db.product_reports.find(
+        {"product_id": product_id}, {"_id": 0}
+    ).sort("created_at", -1).to_list(50)
+    
+    return {
+        "product": product,
+        "store": store,
+        "category_name": category["name"] if category else "Без категории",
+        "reports": reports,
+    }
+
+@api_router.put("/admin/products/{product_id}/unpublish")
+async def unpublish_product(product_id: str, request: Request, reason: str = ""):
+    """Unpublish a product (admin only)"""
+    admin = await require_admin(request)
+    
+    now = datetime.now(timezone.utc)
+    result = await db.products.update_one(
+        {"product_id": product_id},
+        {"$set": {
+            "moderation_status": "rejected",
+            "rejection_reason": reason,
+            "updated_at": now,
+        }}
+    )
+    
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Product not found")
+    
+    product = await db.products.find_one({"product_id": product_id}, {"_id": 0})
+    if product:
+        store = await db.stores.find_one({"store_id": product["store_id"]}, {"_id": 0})
+        if store:
+            msg = f"Товар \"{product['name']}\" снят с публикации."
+            if reason:
+                msg += f" Причина: {reason}"
+            await db.notifications.insert_one({
+                "notification_id": f"notif_{uuid.uuid4().hex[:12]}",
+                "user_id": store["owner_id"],
+                "title": "Товар снят с публикации",
+                "message": msg,
+                "type": "system",
+                "read": False,
+                "created_at": now,
+            })
+    
+    return {"message": "Product unpublished"}
+
+@api_router.put("/admin/products/{product_id}/publish")
+async def publish_product(product_id: str, request: Request):
+    """Publish / restore a product (admin only)"""
+    await require_admin(request)
+    
+    result = await db.products.update_one(
+        {"product_id": product_id},
+        {"$set": {
+            "moderation_status": "published",
+            "rejection_reason": None,
+            "updated_at": datetime.now(timezone.utc),
+        }}
+    )
+    
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Product not found")
+    
+    return {"message": "Product published"}
+
+@api_router.delete("/admin/products/{product_id}")
+async def admin_delete_product(product_id: str, request: Request, reason: Optional[str] = None):
+    """Delete a product (admin only) with optional notification"""
+    admin = await require_admin(request)
+    
+    product = await db.products.find_one({"product_id": product_id}, {"_id": 0})
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
+    
+    # Notify store owner
+    if reason:
+        store = await db.stores.find_one({"store_id": product["store_id"]}, {"_id": 0})
+        if store:
+            await db.notifications.insert_one({
+                "notification_id": f"notif_{uuid.uuid4().hex[:12]}",
+                "user_id": store["owner_id"],
+                "title": "Товар удалён модератором",
+                "message": f"Товар \"{product['name']}\" удалён. Причина: {reason}",
+                "type": "system",
+                "read": False,
+                "created_at": datetime.now(timezone.utc),
+            })
+    
+    await db.products.delete_one({"product_id": product_id})
+    return {"message": "Product deleted"}
+
+@api_router.post("/admin/products/{product_id}/notify")
+async def notify_store_about_product(product_id: str, request: Request, message: str = ""):
+    """Send notification to store about a product (admin only)"""
+    await require_admin(request)
+    
+    product = await db.products.find_one({"product_id": product_id}, {"_id": 0})
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
+    
+    store = await db.stores.find_one({"store_id": product["store_id"]}, {"_id": 0})
+    if not store:
+        raise HTTPException(status_code=404, detail="Store not found")
+    
+    await db.notifications.insert_one({
+        "notification_id": f"notif_{uuid.uuid4().hex[:12]}",
+        "user_id": store["owner_id"],
+        "title": f"Уведомление о товаре \"{product['name']}\"",
+        "message": message,
+        "type": "system",
+        "read": False,
+        "created_at": datetime.now(timezone.utc),
+    })
+    
+    return {"message": "Notification sent"}
+
+@api_router.post("/products/{product_id}/report")
+async def report_product(product_id: str, request: Request, reason: str = ""):
+    """Report a product (any user)"""
+    user = await require_user(request)
+    
+    product = await db.products.find_one({"product_id": product_id})
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
+    
+    # Prevent duplicate reports
+    existing = await db.product_reports.find_one({
+        "product_id": product_id,
+        "user_id": user["user_id"],
+    })
+    if existing:
+        raise HTTPException(status_code=409, detail="Вы уже пожаловались на этот товар")
+    
+    await db.product_reports.insert_one({
+        "report_id": f"rep_{uuid.uuid4().hex[:12]}",
+        "product_id": product_id,
+        "user_id": user["user_id"],
+        "user_name": user.get("name", "Аноним"),
+        "reason": reason,
+        "created_at": datetime.now(timezone.utc),
+    })
+    
+    # Increment reports_count
+    await db.products.update_one(
+        {"product_id": product_id},
+        {"$inc": {"reports_count": 1}}
+    )
+    
+    return {"message": "Report submitted"}
 
 # ==================== WISHLIST ГОРОДА ====================
 
